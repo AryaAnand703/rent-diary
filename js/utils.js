@@ -267,6 +267,160 @@ export function buildMonthlyReportMessage({ report, settings }) {
   return lines.join('\n');
 }
 
+export function renderBillInvoiceHtml({ bill, room, settings }) {
+  const c = settings.currency || '₹';
+  const property = settings.propertyName || 'My Rent Diary';
+  const monthLabel = formatMonthLabel(bill.month);
+  const roomNo = bill.roomNumberSnapshot || room?.number || '—';
+  const tenantName = bill.tenantNameSnapshot || room?.activeTenant?.name || 'Tenant';
+  const tenantPhone = bill.tenantPhoneSnapshot || room?.activeTenant?.phone || '';
+  const calc = computeBillNumbers(bill);
+  const docType = calc.balance === 0 ? 'PAYMENT RECEIPT' : 'RENT BILL';
+  const stampText = calc.status === 'paid' ? 'PAID' : calc.status === 'partial' ? 'PARTIAL PAID' : 'PENDING';
+  const invCode = `RD-${String(bill.month || '').replace('-', '')}-${String(roomNo).replace(/[^a-zA-Z0-9]/g, '').toUpperCase() || 'RM'}`;
+  const issuedDate = formatDate(getTodayIso());
+
+  const rows = [
+    `<tr>
+      <td><strong>Monthly Room Rent</strong><div class="inv-sub">Room ${escapeHtml(roomNo)} &bull; ${escapeHtml(monthLabel)}</div></td>
+      <td class="num tabular">${escapeHtml(formatMoney(calc.baseRent, c))}</td>
+    </tr>`,
+  ];
+
+  if (calc.elecAmount > 0 || calc.elecUnits > 0) {
+    const elecMeta =
+      calc.currMeter >= calc.prevMeter && calc.elecUnits > 0
+        ? `Meter: ${calc.prevMeter} → ${calc.currMeter} (${calc.elecUnits} units × ${escapeHtml(c)}${calc.elecRate}/unit)`
+        : 'Electricity charges';
+    rows.push(`<tr>
+      <td><strong>Electricity Charges</strong><div class="inv-sub">${elecMeta}</div></td>
+      <td class="num tabular">${escapeHtml(formatMoney(calc.elecAmount, c))}</td>
+    </tr>`);
+  }
+
+  if (calc.waterCharge > 0) {
+    rows.push(`<tr>
+      <td><strong>Water / Maintenance</strong></td>
+      <td class="num tabular">${escapeHtml(formatMoney(calc.waterCharge, c))}</td>
+    </tr>`);
+  }
+
+  if (calc.otherCharge > 0) {
+    rows.push(`<tr>
+      <td><strong>${escapeHtml(bill.otherLabel?.trim() || 'Other Charges')}</strong></td>
+      <td class="num tabular">${escapeHtml(formatMoney(calc.otherCharge, c))}</td>
+    </tr>`);
+  }
+
+  if (calc.prevDue > 0) {
+    rows.push(`<tr>
+      <td><strong>Previous Pending Due</strong><div class="inv-sub">Carried forward from earlier month</div></td>
+      <td class="num tabular">${escapeHtml(formatMoney(calc.prevDue, c))}</td>
+    </tr>`);
+  }
+
+  if (calc.discount > 0) {
+    rows.push(`<tr class="inv-discount">
+      <td><strong>Discount / Adjustment</strong></td>
+      <td class="num tabular">-${escapeHtml(formatMoney(calc.discount, c))}</td>
+    </tr>`);
+  }
+
+  const roomMetaParts = [room?.type, room?.floor].filter(Boolean).map(escapeHtml).join(' • ');
+
+  return `
+    <div class="invoice-paper">
+      <div class="inv-header">
+        <div>
+          <div class="inv-brand">${escapeHtml(property)}</div>
+          ${settings.ownerName ? `<div class="inv-owner">Owner: ${escapeHtml(settings.ownerName)}</div>` : ''}
+        </div>
+        <div class="inv-doc-meta">
+          <div class="inv-doc-type">${docType}</div>
+          <div class="inv-sub">Bill No: <strong>${escapeHtml(invCode)}</strong></div>
+          <div class="inv-sub">Date: ${escapeHtml(issuedDate)}</div>
+        </div>
+      </div>
+
+      <div class="inv-parties">
+        <div>
+          <div class="inv-kicker">Billed To</div>
+          <div class="inv-tenant">${escapeHtml(tenantName)}</div>
+          ${tenantPhone ? `<div class="inv-sub">Phone: ${escapeHtml(tenantPhone)}</div>` : ''}
+          ${room?.activeTenant?.moveInDate ? `<div class="inv-sub">Move-in: ${escapeHtml(formatDate(room.activeTenant.moveInDate))}</div>` : ''}
+        </div>
+        <div class="inv-room-box">
+          <div class="inv-kicker">Room Details</div>
+          <div class="inv-room-num">Room ${escapeHtml(roomNo)}</div>
+          ${roomMetaParts ? `<div class="inv-sub">${roomMetaParts}</div>` : ''}
+          <div class="inv-sub">Month: <strong>${escapeHtml(monthLabel)}</strong></div>
+        </div>
+      </div>
+
+      <table class="inv-table">
+        <thead>
+          <tr>
+            <th>Description</th>
+            <th class="num">Amount</th>
+          </tr>
+        </thead>
+        <tbody>
+          ${rows.join('')}
+        </tbody>
+      </table>
+
+      <div class="inv-bottom-grid">
+        <div class="inv-notes-col">
+          <div class="inv-stamp inv-stamp-${calc.status}">${stampText}</div>
+          ${
+            calc.balance > 0 && settings.upiId
+              ? `<div class="inv-pay-box"><strong>Pay via UPI:</strong> ${escapeHtml(settings.upiId)}</div>`
+              : ''
+          }
+          ${
+            calc.balance > 0 && settings.paymentNote?.trim()
+              ? `<div class="inv-note-line">${escapeHtml(settings.paymentNote.trim())}</div>`
+              : ''
+          }
+          ${
+            bill.notes?.trim()
+              ? `<div class="inv-note-line"><strong>Note:</strong> ${escapeHtml(bill.notes.trim())}</div>`
+              : ''
+          }
+        </div>
+
+        <div class="inv-totals">
+          <div class="inv-total-row">
+            <span>Total Payable</span>
+            <strong class="tabular">${escapeHtml(formatMoney(calc.total, c))}</strong>
+          </div>
+          <div class="inv-total-row">
+            <span>Paid${bill.paidDate && calc.paidAmount > 0 ? ` (${escapeHtml(formatDate(bill.paidDate))})` : ''}</span>
+            <span class="tabular">${escapeHtml(formatMoney(calc.paidAmount, c))}</span>
+          </div>
+          ${
+            calc.paidAmount > 0 && bill.paymentMode
+              ? `<div class="inv-total-row inv-sub-row"><span>Payment Mode</span><span>${escapeHtml(bill.paymentMode)}</span></div>`
+              : ''
+          }
+          <div class="inv-total-row inv-balance ${calc.balance === 0 ? 'zero' : ''}">
+            <span>Balance Due</span>
+            <strong class="tabular">${escapeHtml(formatMoney(calc.balance, c))}</strong>
+          </div>
+        </div>
+      </div>
+
+      <div class="inv-footer">
+        <div class="inv-sub">Generated with RentDiary &bull; Offline Room Rent Ledger</div>
+        <div class="inv-sig">
+          <div class="inv-sig-line"></div>
+          <div class="inv-sub">${settings.ownerName ? escapeHtml(settings.ownerName) : 'Owner Signature'}</div>
+        </div>
+      </div>
+    </div>
+  `;
+}
+
 export function csvEscape(value) {
   const str = String(value ?? '');
   if (/[",\n\r]/.test(str)) {

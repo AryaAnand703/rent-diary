@@ -7,6 +7,7 @@ import android.content.ClipboardManager;
 import android.content.ContentValues;
 import android.content.Context;
 import android.content.Intent;
+import android.content.pm.PackageManager;
 import android.content.res.AssetManager;
 import android.net.Uri;
 import android.os.Build;
@@ -348,6 +349,123 @@ public class MainActivity extends Activity {
                 PrintDocumentAdapter adapter = webView.createPrintDocumentAdapter("RentDiary-Monthly-Report");
                 printManager.print("RentDiary Monthly Report", adapter, new PrintAttributes.Builder().build());
             });
+        }
+
+        private byte[] buildPdfBytesFromJson(String jsonPayload) throws Exception {
+            org.json.JSONObject data = new org.json.JSONObject(jsonPayload);
+            return BillPdfBuilder.buildPdfBytes(data);
+        }
+
+        private String safePdfName(String jsonPayload) {
+            try {
+                org.json.JSONObject data = new org.json.JSONObject(jsonPayload);
+                String name = data.optString("filename", "RentBill.pdf").replaceAll("[^a-zA-Z0-9._-]", "_");
+                if (!name.toLowerCase(Locale.ROOT).endsWith(".pdf")) name += ".pdf";
+                return name;
+            } catch (Exception e) {
+                return "RentBill.pdf";
+            }
+        }
+
+        private boolean isPackageInstalled(String pkg) {
+            try {
+                getPackageManager().getPackageInfo(pkg, 0);
+                return true;
+            } catch (PackageManager.NameNotFoundException e) {
+                return false;
+            }
+        }
+
+        @JavascriptInterface
+        public boolean saveBillPdf(String jsonPayload) {
+            try {
+                String safeName = safePdfName(jsonPayload);
+                byte[] bytes = buildPdfBytesFromJson(jsonPayload);
+
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    ContentValues values = new ContentValues();
+                    values.put(MediaStore.MediaColumns.DISPLAY_NAME, safeName);
+                    values.put(MediaStore.MediaColumns.MIME_TYPE, "application/pdf");
+                    values.put(MediaStore.MediaColumns.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS);
+                    Uri uri = getContentResolver().insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values);
+                    if (uri == null) throw new IOException("MediaStore returned null URI");
+                    try (OutputStream out = getContentResolver().openOutputStream(uri)) {
+                        if (out == null) throw new IOException("Could not open output stream");
+                        out.write(bytes);
+                    }
+                } else {
+                    File downloads = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS);
+                    if (!downloads.exists()) downloads.mkdirs();
+                    File outFile = new File(downloads, safeName);
+                    try (FileOutputStream fos = new FileOutputStream(outFile)) {
+                        fos.write(bytes);
+                    }
+                }
+                final String msg = "Saved PDF to Downloads: " + safeName;
+                runOnUiThread(() -> Toast.makeText(MainActivity.this, msg, Toast.LENGTH_LONG).show());
+                return true;
+            } catch (Exception e) {
+                final String err = "Could not create PDF: " + e.getMessage();
+                runOnUiThread(() -> Toast.makeText(MainActivity.this, err, Toast.LENGTH_LONG).show());
+                return false;
+            }
+        }
+
+        @JavascriptInterface
+        public boolean shareBillPdf(String jsonPayload, String phoneDigits, String caption) {
+            try {
+                String safeName = safePdfName(jsonPayload);
+                byte[] bytes = buildPdfBytesFromJson(jsonPayload);
+
+                File dir = PdfFileProvider.getSharedDir(MainActivity.this);
+                File outFile = new File(dir, safeName);
+                try (FileOutputStream fos = new FileOutputStream(outFile)) {
+                    fos.write(bytes);
+                }
+
+                Uri contentUri = PdfFileProvider.buildUri(safeName);
+                String waPkg = isPackageInstalled("com.whatsapp")
+                        ? "com.whatsapp"
+                        : isPackageInstalled("com.whatsapp.w4b") ? "com.whatsapp.w4b" : null;
+
+                runOnUiThread(() -> {
+                    Intent intent = new Intent(Intent.ACTION_SEND);
+                    intent.setType("application/pdf");
+                    intent.putExtra(Intent.EXTRA_STREAM, contentUri);
+                    if (caption != null && !caption.isEmpty()) {
+                        intent.putExtra(Intent.EXTRA_TEXT, caption);
+                    }
+                    intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+
+                    if (waPkg != null) {
+                        intent.setPackage(waPkg);
+                        grantUriPermission(waPkg, contentUri, Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                        String digits = phoneDigits == null ? "" : phoneDigits.replaceAll("\\D", "");
+                        if (!digits.isEmpty()) {
+                            intent.putExtra("jid", digits + "@s.whatsapp.net");
+                        }
+                        try {
+                            startActivity(intent);
+                            return;
+                        } catch (Exception ignored) {
+                            // Fall through to generic share sheet
+                            intent.setPackage(null);
+                            intent.removeExtra("jid");
+                        }
+                    }
+
+                    try {
+                        startActivity(Intent.createChooser(intent, "Send Bill PDF via WhatsApp"));
+                    } catch (Exception ex) {
+                        Toast.makeText(MainActivity.this, "Could not open Share menu.", Toast.LENGTH_SHORT).show();
+                    }
+                });
+                return true;
+            } catch (Exception e) {
+                final String err = "Could not share PDF: " + e.getMessage();
+                runOnUiThread(() -> Toast.makeText(MainActivity.this, err, Toast.LENGTH_LONG).show());
+                return false;
+            }
         }
     }
 }

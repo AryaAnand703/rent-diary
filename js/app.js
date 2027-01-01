@@ -14,10 +14,13 @@ import {
   computeBillNumbers,
   buildBillMessage,
   buildMonthlyReportMessage,
+  renderBillInvoiceHtml,
+  sanitizePhoneDigits,
   triggerDownload,
   setupDialogFallbacks,
   setupUserInvalidAria,
 } from './utils.js';
+import { buildBillPdfPayload, generateBillPdfBlob } from './pdf.js';
 
 const state = {
   view: 'diary', // 'diary' | 'rooms' | 'reports' | 'settings'
@@ -27,6 +30,7 @@ const state = {
   roomFilter: 'all',
   roomsSearch: '',
   waContext: null, // { type: 'bill' | 'report', billId?, reportMonth?, mode: 'bill' | 'reminder' | 'receipt' }
+  pdfBillId: null,
   deferredInstallPrompt: null,
 };
 
@@ -47,10 +51,15 @@ function showToast(message) {
 
 function applyTheme(theme) {
   const root = document.documentElement;
-  if (theme === 'light' || theme === 'dark') {
-    root.setAttribute('data-theme', theme);
+  const mode = theme === 'dark' || theme === 'system' ? theme : 'light';
+  if (mode === 'light' || mode === 'dark') {
+    root.setAttribute('data-theme', mode);
   } else {
     root.removeAttribute('data-theme');
+  }
+  const meta = document.querySelector('meta[name="color-scheme"]');
+  if (meta) {
+    meta.setAttribute('content', mode === 'system' ? 'light dark' : mode);
   }
 }
 
@@ -291,6 +300,9 @@ function renderDiary() {
               </button>
               <button type="button" class="btn btn-whatsapp btn-sm" data-action="wa-bill" data-bill-id="${escapeHtml(b.id)}">
                 WhatsApp
+              </button>
+              <button type="button" class="btn btn-soft btn-sm" data-action="pdf-bill" data-bill-id="${escapeHtml(b.id)}">
+                PDF
               </button>
               <button type="button" class="btn btn-sm" data-action="edit-bill" data-bill-id="${escapeHtml(b.id)}">
                 Edit
@@ -638,7 +650,7 @@ function renderSettings() {
   $('#set-water').value = s.defaultWaterCharge ?? 0;
   $('#set-upi').value = s.upiId || '';
   $('#set-pay-note').value = s.paymentNote || '';
-  $('#set-theme').value = s.theme || 'system';
+  $('#set-theme').value = s.theme || 'light';
   $('#set-wa-meter').checked = Boolean(s.includeMeterInWa);
   $('#set-wa-prev').checked = Boolean(s.includePrevDueInWa);
   $('#set-wa-upi').checked = Boolean(s.includeUpiInWa);
@@ -892,6 +904,7 @@ function refreshWaDialog() {
 
   updateWaSendHref();
   $('#btn-wa-native-share').hidden = !(window.AndroidBridge?.shareText || navigator.share);
+  $('#btn-wa-send-pdf').hidden = ctx.type !== 'bill';
 }
 
 function updateWaSendHref() {
@@ -915,6 +928,101 @@ function openWhatsAppForReport(monthKey) {
   state.waContext = { type: 'report', reportMonth: monthKey };
   refreshWaDialog();
   openDialog('dialog-whatsapp');
+}
+
+// ---------- BILL PDF PREVIEW DIALOG ----------
+function openBillPdfDialog(billId) {
+  const bill = store.getBillById(billId);
+  if (!bill) return;
+  const room = store.getRoomById(bill.roomId);
+  const settings = store.getSettings();
+  state.pdfBillId = billId;
+  const html = renderBillInvoiceHtml({ bill, room, settings });
+  $('#dialog-bill-pdf-title').textContent = `Room ${bill.roomNumberSnapshot} — ${formatMonthLabel(bill.month)} PDF`;
+  $('#bill-pdf-preview').innerHTML = html;
+  $('#bill-pdf-sheet').innerHTML = html;
+  openDialog('dialog-bill-pdf');
+}
+
+function downloadBlob(blob, filename) {
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = filename;
+  document.body.append(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1500);
+}
+
+function downloadBillPdf(billId) {
+  const bill = store.getBillById(billId);
+  if (!bill) return;
+  const room = store.getRoomById(bill.roomId);
+  const settings = store.getSettings();
+  if (window.AndroidBridge?.saveBillPdf) {
+    const payload = buildBillPdfPayload(bill, room, settings);
+    window.AndroidBridge.saveBillPdf(JSON.stringify(payload));
+    return;
+  }
+  const { filename, blob } = generateBillPdfBlob(bill, room, settings);
+  downloadBlob(blob, filename);
+  showToast(`Downloaded ${filename}`);
+}
+
+async function sendBillPdfOnWhatsApp(billId, modeOverride = null, phoneOverride = null, captionOverride = null) {
+  const bill = store.getBillById(billId);
+  if (!bill) return;
+  const room = store.getRoomById(bill.roomId);
+  const settings = store.getSettings();
+  const calc = computeBillNumbers(bill);
+  const mode = modeOverride || (calc.balance === 0 ? 'receipt' : 'bill');
+  const caption = captionOverride ?? buildBillMessage({ bill, room, settings, mode });
+  const rawPhone = phoneOverride ?? (bill.tenantPhoneSnapshot || room?.activeTenant?.phone || '');
+  const digits = sanitizePhoneDigits(rawPhone, settings.countryCode || '91');
+
+  // 1. Native Android APK: real vector PDF attached directly into WhatsApp!
+  if (window.AndroidBridge?.shareBillPdf) {
+    const payload = buildBillPdfPayload(bill, room, settings);
+    window.AndroidBridge.shareBillPdf(JSON.stringify(payload), digits, caption);
+    return;
+  }
+
+  // 2. Browser / PWA: generate real offline .pdf File
+  const { filename, blob } = generateBillPdfBlob(bill, room, settings);
+  const pdfFile = new File([blob], filename, { type: 'application/pdf' });
+
+  // Mobile Chrome / Safari Share Sheet with PDF attached!
+  if (navigator.canShare?.({ files: [pdfFile] })) {
+    try {
+      await navigator.share({
+        files: [pdfFile],
+        title: filename,
+        text: caption,
+      });
+      return;
+    } catch (err) {
+      if (err?.name === 'AbortError') return;
+    }
+  }
+
+  // 3. Desktop browser fallback: download PDF & open WhatsApp chat
+  downloadBlob(blob, filename);
+  showToast(`PDF saved (${filename}). Attach it in WhatsApp!`);
+  const url = buildWhatsAppUrl(rawPhone, caption, settings.countryCode || '91');
+  window.open(url, '_blank', 'noopener,noreferrer');
+}
+
+function printBillPdf() {
+  if (!state.pdfBillId) return;
+  document.body.classList.add('printing-bill');
+  if (window.AndroidBridge?.printPage) {
+    window.AndroidBridge.printPage();
+  } else {
+    const cleanup = () => document.body.classList.remove('printing-bill');
+    window.addEventListener('afterprint', cleanup, { once: true });
+    window.print();
+  }
 }
 
 // ---------- EVENTS ----------
@@ -1006,6 +1114,7 @@ function bindEvents() {
     else if (action === 'edit-bill') openBillDialog({ billId: btn.dataset.billId });
     else if (action === 'pay-bill') openPaymentDialog(btn.dataset.billId);
     else if (action === 'wa-bill') openWhatsAppForBill(btn.dataset.billId);
+    else if (action === 'pdf-bill') openBillPdfDialog(btn.dataset.billId);
     else if (action === 'delete-room') {
       const room = store.getRoomById(btn.dataset.roomId);
       if (!room) return;
@@ -1100,7 +1209,7 @@ function bindEvents() {
   });
   $('#form-bill').addEventListener('input', () => updateBillCalcPreview());
 
-  const saveBillFromForm = (openWaAfter = false) => {
+  const saveBillFromForm = (after = 'none') => {
     const form = $('#form-bill');
     if (!form.reportValidity()) return;
     const data = readBillFormData();
@@ -1110,14 +1219,28 @@ function bindEvents() {
     closeDialog('dialog-bill');
     showToast(`Bill saved for Room ${saved.roomNumberSnapshot}.`);
     renderCurrentView();
-    if (openWaAfter) openWhatsAppForBill(saved.id);
+    if (after === 'wa') openWhatsAppForBill(saved.id);
+    else if (after === 'pdf') openBillPdfDialog(saved.id);
   };
 
   $('#form-bill').addEventListener('submit', (e) => {
     e.preventDefault();
-    saveBillFromForm(false);
+    saveBillFromForm('none');
   });
-  $('#btn-save-and-wa').addEventListener('click', () => saveBillFromForm(true));
+  $('#btn-save-and-wa').addEventListener('click', () => saveBillFromForm('wa'));
+  $('#btn-save-and-pdf').addEventListener('click', () => saveBillFromForm('pdf'));
+
+  // Bill PDF dialog buttons
+  $('#btn-pdf-print').addEventListener('click', () => printBillPdf());
+  $('#btn-pdf-download').addEventListener('click', () => {
+    if (state.pdfBillId) downloadBillPdf(state.pdfBillId);
+  });
+  $('#btn-pdf-send-wa').addEventListener('click', () => {
+    if (state.pdfBillId) sendBillPdfOnWhatsApp(state.pdfBillId);
+  });
+  $('#dialog-bill-pdf').addEventListener('close', () => {
+    document.body.classList.remove('printing-bill');
+  });
   $('#btn-delete-bill').addEventListener('click', async () => {
     const billId = $('#bill-id').value;
     const bill = store.getBillById(billId);
@@ -1178,6 +1301,12 @@ function bindEvents() {
   $('#wa-phone').addEventListener('input', updateWaSendHref);
   $('#wa-message').addEventListener('input', updateWaSendHref);
 
+  $('#btn-wa-send-pdf').addEventListener('click', () => {
+    const ctx = state.waContext;
+    if (!ctx || ctx.type !== 'bill') return;
+    sendBillPdfOnWhatsApp(ctx.billId, ctx.mode, $('#wa-phone').value.trim(), $('#wa-message').value);
+  });
+
   $('#btn-wa-send').addEventListener('click', (e) => {
     if (window.AndroidBridge?.openExternal) {
       e.preventDefault();
@@ -1228,6 +1357,7 @@ function bindEvents() {
       upiId: $('#set-upi').value.trim(),
       paymentNote: $('#set-pay-note').value.trim(),
       theme: $('#set-theme').value,
+      themeExplicit: true,
       includeMeterInWa: $('#set-wa-meter').checked,
       includePrevDueInWa: $('#set-wa-prev').checked,
       includeUpiInWa: $('#set-wa-upi').checked,

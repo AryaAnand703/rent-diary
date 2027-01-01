@@ -1,5 +1,5 @@
 // RentDiary — Offline-First Service Worker
-const CACHE_NAME = 'rentdiary-cache-v1';
+const CACHE_NAME = 'rentdiary-cache-v5';
 const APP_ASSETS = [
   './',
   './index.html',
@@ -8,6 +8,7 @@ const APP_ASSETS = [
   './js/app.js',
   './js/storage.js',
   './js/utils.js',
+  './js/pdf.js',
   './icons/icon.svg',
   './icons/icon-192.png',
   './icons/icon-512.png',
@@ -45,20 +46,16 @@ self.addEventListener('fetch', (event) => {
   // Only cache same-origin app assets; never intercept WhatsApp external links
   if (url.origin !== self.location.origin) return;
 
+  // Network-first so updates show immediately when online; fall back to cache offline
   event.respondWith(
-    caches.match(req).then((cached) => {
-      const networkFetch = fetch(req)
-        .then((res) => {
-          if (res && res.status === 200 && res.type === 'basic') {
-            const copy = res.clone();
-            caches.open(CACHE_NAME).then((cache) => cache.put(req, copy));
-          }
-          return res;
-        })
-        .catch(() => cached || caches.match('./index.html'));
-
-      // Serve cached asset immediately for fast offline launch; refresh cache in background
-      return cached || networkFetch;
-    })
+    fetch(req)
+      .then((res) => {
+        if (res && res.status === 200 && res.type === 'basic') {
+          const copy = res.clone();
+          caches.open(CACHE_NAME).then((cache) => cache.put(req, copy));
+        }
+        return res;
+      })
+      .catch(() => caches.match(req).then((cached) => cached || caches.match('./index.html')))
   );
 });

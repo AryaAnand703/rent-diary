@@ -28,7 +28,8 @@ export function createDefaultSettings() {
     includePrevDueInWa: true,
     includeUpiInWa: true,
     includeFooterInWa: true,
-    theme: 'system', // 'system' | 'light' | 'dark'
+    theme: 'light', // 'light' | 'dark' | 'system'
+    themeExplicit: false,
   };
 }
 
@@ -44,9 +45,14 @@ export function createEmptyState() {
 
 function normalizeState(raw) {
   if (!raw || typeof raw !== 'object') return createEmptyState();
+  const mergedSettings = { ...createDefaultSettings(), ...(raw.settings || {}) };
+  // Migrate older saved data that defaulted to 'system' dark mode to crisp light mode once
+  if (!mergedSettings.themeExplicit && mergedSettings.theme !== 'dark') {
+    mergedSettings.theme = 'light';
+  }
   return {
     version: SCHEMA_VERSION,
-    settings: { ...createDefaultSettings(), ...(raw.settings || {}) },
+    settings: mergedSettings,
     rooms: Array.isArray(raw.rooms)
       ? raw.rooms.map((r) => ({
           ...r,

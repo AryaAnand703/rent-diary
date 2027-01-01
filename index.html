@@ -1,9 +1,9 @@
 <!doctype html>
-<html lang="en">
+<html lang="en" data-theme="light">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <meta name="color-scheme" content="light dark">
+  <meta name="color-scheme" content="light">
   <meta name="theme-color" content="#0f766e">
   <meta name="description" content="Offline room rent diary to manage rooms, tenants, monthly bills, WhatsApp messages, and monthly reports right on your phone.">
   <meta name="apple-mobile-web-app-capable" content="yes">
@@ -205,9 +205,9 @@
           <div class="field">
             <label for="set-theme">App Theme</label>
             <select id="set-theme">
-              <option value="system">Follow phone setting (Auto)</option>
-              <option value="light">Light mode</option>
+              <option value="light" selected>Light mode (Default)</option>
               <option value="dark">Dark mode</option>
+              <option value="system">Follow phone setting (Auto)</option>
             </select>
           </div>
 
@@ -522,6 +522,7 @@
 
       <div class="dialog-footer" style="margin:0 -1rem -1rem;">
         <button type="button" class="btn btn-danger" id="btn-delete-bill" hidden>Delete</button>
+        <button type="button" class="btn btn-soft" id="btn-save-and-pdf">Save &amp; PDF</button>
         <button type="button" class="btn btn-whatsapp" id="btn-save-and-wa">Save &amp; WhatsApp</button>
         <button type="submit" class="btn btn-primary">Save Bill</button>
       </div>
@@ -599,9 +600,10 @@
       <div class="dialog-footer" style="margin:0 -1rem -1rem;">
         <button type="button" class="btn" id="btn-wa-copy">Copy</button>
         <button type="button" class="btn btn-soft" id="btn-wa-native-share" hidden>Share…</button>
+        <button type="button" class="btn btn-soft" id="btn-wa-send-pdf" hidden>Send PDF</button>
         <a class="btn btn-whatsapp" id="btn-wa-send" href="https://wa.me/" target="_blank" rel="noopener noreferrer">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8v.5z"/></svg>
-          Send on WhatsApp
+          Send Text
         </a>
       </div>
     </div>
@@ -623,6 +625,33 @@
       </div>
     </form>
   </dialog>
+
+  <!-- DIALOG: BILL PDF / INVOICE PREVIEW -->
+  <dialog id="dialog-bill-pdf" closedby="any" aria-labelledby="dialog-bill-pdf-title" class="dialog-wide">
+    <div class="dialog-header">
+      <h1 id="dialog-bill-pdf-title">Bill PDF Preview</h1>
+      <button type="button" class="btn-icon btn-ghost" data-close-dialog="dialog-bill-pdf" aria-label="Close">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg>
+      </button>
+    </div>
+    <div class="dialog-body" style="background:var(--surface-alt);">
+      <div class="hint">Tap <strong>Send PDF on WhatsApp</strong> to attach and send this bill as a real PDF file, or <strong>Download PDF</strong> to save it.</div>
+      <div id="bill-pdf-preview"></div>
+    </div>
+    <div class="dialog-footer">
+      <button type="button" class="btn" id="btn-pdf-print">Print</button>
+      <button type="button" class="btn btn-soft" id="btn-pdf-download">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+        Download PDF
+      </button>
+      <button type="button" class="btn btn-whatsapp" id="btn-pdf-send-wa">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8v.5z"/></svg>
+        Send PDF on WhatsApp
+      </button>
+    </div>
+  </dialog>
+
+  <div id="bill-pdf-sheet" class="print-bill-only" aria-hidden="true"></div>
 
   <div class="toast" id="toast" role="status" aria-live="polite"></div>
 
