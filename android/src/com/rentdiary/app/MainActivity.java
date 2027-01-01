@@ -394,6 +394,9 @@ public class MainActivity extends Activity {
 
         private byte[] buildPdfBytesFromJson(String jsonPayload) throws Exception {
             org.json.JSONObject data = new org.json.JSONObject(jsonPayload);
+            if ("report".equalsIgnoreCase(data.optString("kind", ""))) {
+                return BillPdfBuilder.buildReportPdfBytes(data);
+            }
             return BillPdfBuilder.buildPdfBytes(data);
         }
 

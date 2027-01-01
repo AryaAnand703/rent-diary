@@ -353,6 +353,183 @@ public final class BillPdfBuilder {
         return out.toByteArray();
     }
 
+    public static byte[] buildReportPdfBytes(JSONObject data) throws IOException {
+        final int W = 595;
+        final int H = 842;
+        final float pad = 36f;
+        final float innerW = W - pad * 2f;
+
+        PdfDocument doc = new PdfDocument();
+        PdfDocument.PageInfo info = new PdfDocument.PageInfo.Builder(W, H, 1).create();
+        PdfDocument.Page page = doc.startPage(info);
+        Canvas c = page.getCanvas();
+
+        int brand = Color.parseColor("#0f766e");
+        int ink = Color.parseColor("#10231f");
+        int muted = Color.parseColor("#4f6660");
+        int border = Color.parseColor("#d4e1dc");
+        int soft = Color.parseColor("#f2f7f5");
+        int green = Color.parseColor("#15803d");
+        int red = Color.parseColor("#b91c1c");
+        int amber = Color.parseColor("#b45309");
+
+        Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
+        c.drawColor(Color.WHITE);
+        p.setColor(brand);
+        c.drawRect(0, 0, W, 12, p);
+
+        float y = 50f;
+        p.setColor(brand);
+        p.setTypeface(Typeface.create(Typeface.DEFAULT, Typeface.BOLD));
+        p.setTextSize(21f);
+        p.setTextAlign(Paint.Align.LEFT);
+        c.drawText(data.optString("propertyName", "My Rent Diary"), pad, y, p);
+
+        String owner = data.optString("ownerName", "");
+        String ownerPhone = data.optString("ownerPhone", "");
+        String propAddr = data.optString("propertyAddress", "");
+        if (!owner.isEmpty() || !ownerPhone.isEmpty()) {
+            p.setColor(muted);
+            p.setTypeface(Typeface.DEFAULT);
+            p.setTextSize(9.8f);
+            String ownerLine = (!owner.isEmpty() ? "Owner: " + owner : "")
+                    + (!owner.isEmpty() && !ownerPhone.isEmpty() ? " • " : "")
+                    + (!ownerPhone.isEmpty() ? "Ph: " + ownerPhone : "");
+            c.drawText(ownerLine, pad, y + 15f, p);
+        }
+        if (!propAddr.isEmpty()) {
+            p.setColor(muted);
+            p.setTypeface(Typeface.DEFAULT);
+            p.setTextSize(8.8f);
+            String shortAddr = propAddr.length() > 54 ? propAddr.substring(0, 54) + "…" : propAddr;
+            c.drawText(shortAddr, pad, y + (!owner.isEmpty() || !ownerPhone.isEmpty() ? 27f : 15f), p);
+        }
+
+        p.setTextAlign(Paint.Align.RIGHT);
+        p.setColor(ink);
+        p.setTypeface(Typeface.create(Typeface.DEFAULT, Typeface.BOLD));
+        p.setTextSize(14f);
+        c.drawText("MONTHLY REPORT", W - pad, y - 2f, p);
+        p.setColor(muted);
+        p.setTypeface(Typeface.DEFAULT);
+        p.setTextSize(9.5f);
+        c.drawText("Month: " + data.optString("monthLabel", ""), W - pad, y + 14f, p);
+        c.drawText("Date: " + data.optString("issuedDate", ""), W - pad, y + 28f, p);
+
+        y += 44f;
+        p.setColor(brand);
+        p.setStrokeWidth(2f);
+        c.drawLine(pad, y, W - pad, y, p);
+
+        y += 18f;
+        float kpiW = (innerW - 18f) / 3f;
+        String[] labels = {"EXPECTED", "COLLECTED (" + data.optInt("collectedPct", 0) + "%)", "PENDING DUE"};
+        String[] vals = {data.optString("expectedText", "₹0"), data.optString("collectedText", "₹0"), data.optString("pendingText", "₹0")};
+        int[] colors = {ink, green, data.optBoolean("hasPending", false) ? red : green};
+        for (int i = 0; i < 3; i++) {
+            float kx = pad + i * (kpiW + 9f);
+            RectF box = new RectF(kx, y, kx + kpiW, y + 52f);
+            p.setColor(soft);
+            c.drawRoundRect(box, 7f, 7f, p);
+            p.setStyle(Paint.Style.STROKE);
+            p.setColor(border);
+            p.setStrokeWidth(1f);
+            c.drawRoundRect(box, 7f, 7f, p);
+            p.setStyle(Paint.Style.FILL);
+
+            p.setTextAlign(Paint.Align.CENTER);
+            p.setColor(muted);
+            p.setTypeface(Typeface.create(Typeface.DEFAULT, Typeface.BOLD));
+            p.setTextSize(8f);
+            c.drawText(labels[i], kx + kpiW / 2f, y + 18f, p);
+            p.setColor(colors[i]);
+            p.setTextSize(15f);
+            c.drawText(vals[i], kx + kpiW / 2f, y + 40f, p);
+        }
+
+        y += 68f;
+        p.setTextAlign(Paint.Align.LEFT);
+        p.setColor(muted);
+        p.setTypeface(Typeface.create(Typeface.DEFAULT, Typeface.BOLD));
+        p.setTextSize(9.2f);
+        c.drawText(data.optString("roomsSummary", "") + "   •   " + data.optString("billsSummary", ""), pad, y, p);
+
+        y += 14f;
+        RectF th = new RectF(pad, y, W - pad, y + 25f);
+        p.setColor(brand);
+        c.drawRoundRect(th, 5f, 5f, p);
+        p.setColor(Color.WHITE);
+        p.setTextSize(8.2f);
+        p.setTextAlign(Paint.Align.LEFT);
+        c.drawText("ROOM", pad + 8f, y + 16f, p);
+        c.drawText("RENTER", pad + 72f, y + 16f, p);
+        p.setTextAlign(Paint.Align.RIGHT);
+        c.drawText("TOTAL", pad + 300f, y + 16f, p);
+        c.drawText("PAID", pad + 375f, y + 16f, p);
+        c.drawText("BALANCE", pad + 450f, y + 16f, p);
+        p.setTextAlign(Paint.Align.CENTER);
+        c.drawText("STATUS", W - pad - 34f, y + 16f, p);
+        y += 25f;
+
+        JSONArray rows = data.optJSONArray("rows");
+        if (rows != null) {
+            int max = Math.min(rows.length(), 22);
+            for (int i = 0; i < max; i++) {
+                JSONObject r = rows.optJSONObject(i);
+                if (r == null) continue;
+                String st = r.optString("status", "vacant");
+                int stColor = "paid".equals(st) ? green : "partial".equals(st) ? amber : "pending".equals(st) ? red : muted;
+                p.setColor(ink);
+                p.setTypeface(Typeface.create(Typeface.DEFAULT, Typeface.BOLD));
+                p.setTextSize(9.5f);
+                p.setTextAlign(Paint.Align.LEFT);
+                c.drawText(r.optString("roomNumber", "-"), pad + 8f, y + 17f, p);
+                p.setTypeface(Typeface.DEFAULT);
+                String tName = r.optString("tenantName", "-");
+                if (tName.length() > 22) tName = tName.substring(0, 22) + "…";
+                c.drawText(tName, pad + 72f, y + 17f, p);
+                p.setTextAlign(Paint.Align.RIGHT);
+                c.drawText(r.optString("totalText", "—"), pad + 300f, y + 17f, p);
+                p.setColor(green);
+                c.drawText(r.optString("paidText", "—"), pad + 375f, y + 17f, p);
+                p.setColor("pending".equals(st) || "partial".equals(st) ? red : muted);
+                c.drawText(r.optString("balanceText", "—"), pad + 450f, y + 17f, p);
+                p.setTextAlign(Paint.Align.CENTER);
+                p.setColor(stColor);
+                p.setTypeface(Typeface.create(Typeface.DEFAULT, Typeface.BOLD));
+                p.setTextSize(7.6f);
+                c.drawText(r.optString("statusLabel", ""), W - pad - 34f, y + 17f, p);
+                y += 26f;
+                p.setColor(border);
+                p.setStrokeWidth(0.8f);
+                c.drawLine(pad, y, W - pad, y, p);
+            }
+        }
+
+        float fy = H - 72f;
+        Paint dash = new Paint(Paint.ANTI_ALIAS_FLAG);
+        dash.setColor(Color.parseColor("#cbd5d1"));
+        dash.setStrokeWidth(1f);
+        dash.setPathEffect(new DashPathEffect(new float[]{4f, 4f}, 0));
+        c.drawLine(pad, fy, W - pad, fy, dash);
+        p.setTextAlign(Paint.Align.LEFT);
+        p.setColor(muted);
+        p.setTypeface(Typeface.DEFAULT);
+        p.setTextSize(9f);
+        c.drawText("Generated with RentDiary • Offline Room Rent Ledger", pad, fy + 30f, p);
+        p.setStrokeWidth(1f);
+        c.drawLine(W - pad - 120f, fy + 24f, W - pad, fy + 24f, p);
+        p.setTextAlign(Paint.Align.CENTER);
+        p.setTypeface(Typeface.create(Typeface.DEFAULT, Typeface.BOLD));
+        c.drawText(owner.isEmpty() ? "Owner Signature" : owner, W - pad - 60f, fy + 38f, p);
+
+        doc.finishPage(page);
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        doc.writeTo(out);
+        doc.close();
+        return out.toByteArray();
+    }
+
     private static List<String> wrap(Paint p, String text, float maxWidth) {
         List<String> lines = new ArrayList<>();
         String[] words = text.split("\\s+");

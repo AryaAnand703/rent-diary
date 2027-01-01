@@ -15,13 +15,19 @@ import {
   buildBillMessage,
   buildMonthlyReportMessage,
   renderBillInvoiceHtml,
+  renderMonthlyReportPdfHtml,
   sanitizePhoneDigits,
   triggerDownload,
   isNewerVersion,
   setupDialogFallbacks,
   setupUserInvalidAria,
 } from './utils.js';
-import { buildBillPdfPayload, generateBillPdfBlob } from './pdf.js';
+import {
+  buildBillPdfPayload,
+  generateBillPdfBlob,
+  buildMonthlyReportPdfPayload,
+  generateMonthlyReportPdfBlob,
+} from './pdf.js';
 import {
   prepareDocumentFile,
   saveDoc,
@@ -1019,22 +1025,7 @@ function renderSettings() {
       .join('');
   }
 
-  // 3. Billing & WhatsApp defaults form
-  $('#set-property').value = s.propertyName || '';
-  $('#set-owner').value = s.ownerName || '';
-  $('#set-currency').value = s.currency || '₹';
-  $('#set-cc').value = s.countryCode || '91';
-  $('#set-elec-rate').value = s.defaultElecRate ?? 8;
-  $('#set-water').value = s.defaultWaterCharge ?? 0;
-  $('#set-upi').value = s.upiId || '';
-  $('#set-pay-note').value = s.paymentNote || '';
-  $('#set-theme').value = s.theme || 'light';
-  $('#set-wa-meter').checked = Boolean(s.includeMeterInWa);
-  $('#set-wa-prev').checked = Boolean(s.includePrevDueInWa);
-  $('#set-wa-upi').checked = Boolean(s.includeUpiInWa);
-  $('#set-wa-footer').checked = Boolean(s.includeFooterInWa);
-
-  // 4. Offline storage stats
+  // 3. Offline storage stats
   const stats = store.getStorageStats();
   const kb = (stats.bytes / 1024).toFixed(1);
   $('#storage-stats-box').innerHTML = `
@@ -1043,7 +1034,7 @@ function renderSettings() {
     Last saved: ${escapeHtml(new Date(stats.updatedAt).toLocaleString())}
   `;
 
-  // 5. About summary card
+  // 4. About summary card
   const docCount = renters.reduce(
     (sum, e) => sum + (e.tenant.aadhaarFront ? 1 : 0) + (e.tenant.aadhaarBack ? 1 : 0),
     0
@@ -1390,33 +1381,36 @@ function refreshWaDialog() {
   if (!ctx) return;
 
   const tabs = $('#wa-template-tabs');
+  const preview = $('#wa-pdf-preview');
   if (ctx.type === 'report') {
     tabs.hidden = true;
-    $('#dialog-wa-title').textContent = 'Send Monthly Report on WhatsApp';
+    $('#dialog-wa-title').textContent = 'Monthly Report PDF — WhatsApp';
     const report = store.getMonthlyReport(ctx.reportMonth);
     const msg = buildMonthlyReportMessage({ report, settings });
     $('#wa-phone').value = '';
     $('#wa-message').value = msg;
+    preview.innerHTML = renderMonthlyReportPdfHtml({ report, settings });
   } else {
     tabs.hidden = false;
-    $('#dialog-wa-title').textContent = 'Send Bill on WhatsApp';
+    $('#dialog-wa-title').textContent = 'Rent Bill PDF — WhatsApp';
     const bill = store.getBillById(ctx.billId);
     if (!bill) return;
     const room = store.getRoomById(bill.roomId);
     tabs.querySelectorAll('button').forEach((btn) => {
       btn.setAttribute('aria-pressed', btn.dataset.waMode === ctx.mode ? 'true' : 'false');
     });
-    const phone = bill.tenantPhoneSnapshot || room?.activeTenant?.phone || '';
+    const phone = room?.activeTenant?.phone || bill.tenantPhoneSnapshot || '';
     $('#wa-phone').value = phone;
     $('#wa-message').value = buildBillMessage({ bill, room, settings, mode: ctx.mode });
+    preview.innerHTML = renderBillInvoiceHtml({ bill, room, settings });
   }
 
   updateWaSendHref();
   $('#btn-wa-native-share').hidden = !(window.AndroidBridge?.shareText || navigator.share);
-  const isBill = ctx.type === 'bill';
-  $('#btn-wa-send-pdf').hidden = !isBill;
-  $('#btn-wa-send').className = isBill ? 'btn btn-soft' : 'btn btn-whatsapp';
-  $('#btn-wa-send').textContent = isBill ? 'Send Text' : 'Send on WhatsApp';
+  $('#btn-wa-send-pdf').hidden = false;
+  $('#btn-wa-download-pdf').hidden = false;
+  $('#btn-wa-send').className = 'btn';
+  $('#btn-wa-send').textContent = 'Send Text';
 }
 
 function updateWaSendHref() {
@@ -1519,6 +1513,49 @@ async function sendBillPdfOnWhatsApp(billId, modeOverride = null, phoneOverride 
   }
 
   // 3. Desktop browser fallback: download PDF & open WhatsApp chat
+  downloadBlob(blob, filename);
+  showToast(`PDF saved (${filename}). Attach it in WhatsApp!`);
+  const url = buildWhatsAppUrl(rawPhone, caption, settings.countryCode || '91');
+  window.open(url, '_blank', 'noopener,noreferrer');
+}
+
+function downloadReportPdf(monthKey) {
+  const report = store.getMonthlyReport(monthKey);
+  const settings = store.getSettings();
+  if (window.AndroidBridge?.saveBillPdf) {
+    const payload = buildMonthlyReportPdfPayload(report, settings);
+    window.AndroidBridge.saveBillPdf(JSON.stringify(payload));
+    return;
+  }
+  const { filename, blob } = generateMonthlyReportPdfBlob(report, settings);
+  downloadBlob(blob, filename);
+  showToast(`Downloaded ${filename}`);
+}
+
+async function sendReportPdfOnWhatsApp(monthKey, phoneOverride = '', captionOverride = null) {
+  const report = store.getMonthlyReport(monthKey);
+  const settings = store.getSettings();
+  const caption = captionOverride ?? buildMonthlyReportMessage({ report, settings });
+  const rawPhone = phoneOverride || '';
+  const digits = sanitizePhoneDigits(rawPhone, settings.countryCode || '91');
+
+  if (window.AndroidBridge?.shareBillPdf) {
+    const payload = buildMonthlyReportPdfPayload(report, settings);
+    window.AndroidBridge.shareBillPdf(JSON.stringify(payload), digits, caption);
+    return;
+  }
+
+  const { filename, blob } = generateMonthlyReportPdfBlob(report, settings);
+  const pdfFile = new File([blob], filename, { type: 'application/pdf' });
+  if (navigator.canShare?.({ files: [pdfFile] })) {
+    try {
+      await navigator.share({ files: [pdfFile], title: filename, text: caption });
+      return;
+    } catch (err) {
+      if (err?.name === 'AbortError') return;
+    }
+  }
+
   downloadBlob(blob, filename);
   showToast(`PDF saved (${filename}). Attach it in WhatsApp!`);
   const url = buildWhatsAppUrl(rawPhone, caption, settings.countryCode || '91');
@@ -1983,10 +2020,20 @@ function bindEvents() {
   $('#wa-phone').addEventListener('input', updateWaSendHref);
   $('#wa-message').addEventListener('input', updateWaSendHref);
 
+  $('#btn-wa-download-pdf').addEventListener('click', () => {
+    const ctx = state.waContext;
+    if (!ctx) return;
+    if (ctx.type === 'report') downloadReportPdf(ctx.reportMonth);
+    else downloadBillPdf(ctx.billId);
+  });
+
   $('#btn-wa-send-pdf').addEventListener('click', () => {
     const ctx = state.waContext;
-    if (!ctx || ctx.type !== 'bill') return;
-    sendBillPdfOnWhatsApp(ctx.billId, ctx.mode, $('#wa-phone').value.trim(), $('#wa-message').value);
+    if (!ctx) return;
+    const phone = $('#wa-phone').value.trim();
+    const caption = $('#wa-message').value;
+    if (ctx.type === 'report') sendReportPdfOnWhatsApp(ctx.reportMonth, phone, caption);
+    else sendBillPdfOnWhatsApp(ctx.billId, ctx.mode, phone, caption);
   });
 
   $('#btn-wa-send').addEventListener('click', (e) => {
@@ -2044,35 +2091,6 @@ function bindEvents() {
     updateHeader();
     renderSettings();
     showToast('Owner details saved!');
-  });
-
-  // Settings form
-  $('#settings-form').addEventListener('submit', (e) => {
-    e.preventDefault();
-    const updated = store.updateSettings({
-      propertyName: $('#set-property').value.trim(),
-      ownerName: $('#set-owner').value.trim(),
-      currency: $('#set-currency').value.trim() || '₹',
-      countryCode: $('#set-cc').value.replace(/\D/g, '') || '91',
-      defaultElecRate: num($('#set-elec-rate').value, 8),
-      defaultWaterCharge: num($('#set-water').value, 0),
-      upiId: $('#set-upi').value.trim(),
-      paymentNote: $('#set-pay-note').value.trim(),
-      theme: $('#set-theme').value,
-      themeExplicit: true,
-      includeMeterInWa: $('#set-wa-meter').checked,
-      includePrevDueInWa: $('#set-wa-prev').checked,
-      includeUpiInWa: $('#set-wa-upi').checked,
-      includeFooterInWa: $('#set-wa-footer').checked,
-    });
-    applyTheme(updated.theme);
-    updateHeader();
-    renderSettings();
-    showToast('Settings saved on your phone.');
-  });
-
-  $('#set-theme').addEventListener('change', (e) => {
-    applyTheme(e.target.value);
   });
 
   // Backup export / import / sample / clear

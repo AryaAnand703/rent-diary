@@ -422,6 +422,90 @@ export function renderBillInvoiceHtml({ bill, room, settings }) {
   `;
 }
 
+export function renderMonthlyReportPdfHtml({ report, settings }) {
+  const c = settings.currency || '₹';
+  const property = settings.propertyName || 'My Rent Diary';
+  const monthLabel = formatMonthLabel(report.month);
+  const pct = report.totalExpected > 0 ? Math.round((report.totalCollected / report.totalExpected) * 100) : 0;
+  const issuedDate = formatDate(getTodayIso());
+
+  const rowsHtml =
+    report.rows.length === 0
+      ? `<tr><td colspan="5" style="text-align:center; color:#5b706b; padding:0.9rem;">No rooms recorded yet.</td></tr>`
+      : report.rows
+          .map((r) => {
+            const pillLabel =
+              r.status === 'paid'
+                ? 'Paid'
+                : r.status === 'partial'
+                  ? 'Partial'
+                  : r.status === 'pending'
+                    ? 'Pending'
+                    : r.status === 'unbilled'
+                      ? 'No Bill'
+                      : 'Vacant';
+            return `
+              <tr>
+                <td><strong>${escapeHtml(r.roomNumber)}</strong></td>
+                <td>${escapeHtml(r.tenantName)}</td>
+                <td class="num tabular">${r.bill ? escapeHtml(formatMoney(r.total, c)) : '—'}</td>
+                <td class="num tabular">${r.bill ? escapeHtml(formatMoney(r.paidAmount, c)) : '—'}</td>
+                <td class="num"><span class="rep-status-pill rep-status-${r.status}">${pillLabel}</span></td>
+              </tr>
+            `;
+          })
+          .join('');
+
+  return `
+    <div class="invoice-paper">
+      <div class="inv-header">
+        <div>
+          <div class="inv-brand">${escapeHtml(property)}</div>
+          ${settings.ownerName ? `<div class="inv-owner">Owner: ${escapeHtml(settings.ownerName)}${settings.ownerPhone ? ` &bull; ${escapeHtml(settings.ownerPhone)}` : ''}</div>` : settings.ownerPhone ? `<div class="inv-owner">Phone: ${escapeHtml(settings.ownerPhone)}</div>` : ''}
+          ${settings.propertyAddress ? `<div class="inv-owner">${escapeHtml(settings.propertyAddress)}</div>` : ''}
+        </div>
+        <div class="inv-doc-meta">
+          <div class="inv-doc-type">MONTHLY REPORT</div>
+          <div class="inv-sub">Month: <strong>${escapeHtml(monthLabel)}</strong></div>
+          <div class="inv-sub">Date: ${escapeHtml(issuedDate)}</div>
+        </div>
+      </div>
+
+      <div class="rep-kpi-row">
+        <div class="rep-kpi-chip"><span>Expected</span><strong class="tabular">${escapeHtml(formatMoney(report.totalExpected, c))}</strong></div>
+        <div class="rep-kpi-chip ok"><span>Collected (${pct}%)</span><strong class="tabular">${escapeHtml(formatMoney(report.totalCollected, c))}</strong></div>
+        <div class="rep-kpi-chip ${report.totalPending > 0 ? 'danger' : 'ok'}"><span>Pending</span><strong class="tabular">${escapeHtml(formatMoney(report.totalPending, c))}</strong></div>
+      </div>
+
+      <div class="inv-sub" style="display:flex; flex-wrap:wrap; gap:0.35rem 0.8rem;">
+        <span>Rooms: <strong>${report.counts.occupied} Occupied / ${report.counts.vacant} Vacant</strong></span>
+        <span>Bills: <strong>${report.counts.paid} Paid &bull; ${report.counts.partial} Partial &bull; ${report.counts.pending} Pending</strong></span>
+      </div>
+
+      <table class="inv-table">
+        <thead>
+          <tr>
+            <th>Room</th>
+            <th>Renter</th>
+            <th class="num">Total</th>
+            <th class="num">Paid</th>
+            <th class="num">Status</th>
+          </tr>
+        </thead>
+        <tbody>${rowsHtml}</tbody>
+      </table>
+
+      <div class="inv-footer">
+        <div class="inv-sub">Generated with RentDiary &bull; Offline Room Rent Ledger</div>
+        <div class="inv-sig">
+          <div class="inv-sig-line"></div>
+          <div class="inv-sub">${settings.ownerName ? escapeHtml(settings.ownerName) : 'Owner Signature'}</div>
+        </div>
+      </div>
+    </div>
+  `;
+}
+
 export function csvEscape(value) {
   const str = String(value ?? '');
   if (/[",\n\r]/.test(str)) {

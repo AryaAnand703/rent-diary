@@ -240,6 +240,10 @@ a:focus-visible {
   outline-offset: 2px;
 }
 
+[hidden] {
+  display: none !important;
+}
+
 .tabular {
   font-variant-numeric: tabular-nums;
 }
@@ -1767,6 +1771,105 @@ dialog::backdrop {
   color: var(--muted);
   font-weight: 600;
 }
+
+/* WhatsApp Modal: Rich PDF Preview Card */
+.wa-pdf-preview-wrap {
+  background: var(--surface-alt);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  padding: 0.65rem;
+  max-height: 52dvh;
+  overflow-y: auto;
+}
+
+.wa-pdf-preview-wrap .invoice-paper {
+  padding: 0.9rem;
+  font-size: 0.84rem;
+  gap: 0.7rem;
+}
+
+.wa-pdf-preview-wrap .inv-brand {
+  font-size: 1.08rem;
+}
+
+.wa-pdf-preview-wrap .inv-table {
+  font-size: 0.8rem;
+}
+
+.wa-pdf-preview-wrap .inv-table th,
+.wa-pdf-preview-wrap .inv-table td {
+  padding: 0.42rem 0.5rem;
+}
+
+.wa-text-details {
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  padding: 0.45rem 0.7rem;
+}
+
+.wa-text-details summary {
+  font-size: 0.82rem;
+  font-weight: 600;
+  color: var(--muted);
+  cursor: pointer;
+  min-block-size: 32px;
+  display: flex;
+  align-items: center;
+}
+
+.wa-text-details[open] summary {
+  margin-bottom: 0.5rem;
+  color: var(--text);
+}
+
+.rep-kpi-row {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 0.45rem;
+}
+
+.rep-kpi-chip {
+  background: #f2f7f5;
+  border: 1px solid #d4e2dd;
+  border-radius: 8px;
+  padding: 0.45rem 0.5rem;
+  text-align: center;
+}
+
+.rep-kpi-chip span {
+  display: block;
+  font-size: 0.66rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+  color: #546a64;
+}
+
+.rep-kpi-chip strong {
+  display: block;
+  font-size: 0.95rem;
+  color: #10231f;
+  margin-top: 0.1rem;
+}
+
+.rep-kpi-chip.ok strong { color: #15803d; }
+.rep-kpi-chip.danger strong { color: #b91c1c; }
+
+.rep-status-pill {
+  display: inline-block;
+  border-radius: 999px;
+  padding: 0.12rem 0.42rem;
+  font-size: 0.65rem;
+  font-weight: 700;
+  text-transform: uppercase;
+}
+
+.rep-status-paid { background: #dcfce7; color: #15803d; }
+.rep-status-partial { background: #fef3c7; color: #b45309; }
+.rep-status-pending { background: #fee2e2; color: #b91c1c; }
+.rep-status-unbilled { background: #e0f2ef; color: #0f766e; }
+.rep-status-vacant { background: #edf2f0; color: #5b706b; }
 
 .dialog-wide {
   width: min(100% - 1rem, 680px);

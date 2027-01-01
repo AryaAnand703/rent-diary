@@ -490,3 +490,229 @@ export function generateBillPdfBlob(bill, room, settings) {
     payload: data,
   };
 }
+
+export function buildMonthlyReportPdfPayload(report, settings) {
+  const c = settings.currency || '₹';
+  const monthLabel = formatMonthLabel(report.month);
+  const pct = report.totalExpected > 0 ? Math.round((report.totalCollected / report.totalExpected) * 100) : 0;
+  return {
+    kind: 'report',
+    filename: `RentReport_${String(report.month || 'Month').replace(/[^0-9-]/g, '')}.pdf`,
+    propertyName: settings.propertyName || 'My Rent Diary',
+    ownerName: settings.ownerName || '',
+    ownerPhone: settings.ownerPhone || '',
+    propertyAddress: settings.propertyAddress || '',
+    monthLabel,
+    issuedDate: formatDate(getTodayIso()),
+    expectedText: formatMoney(report.totalExpected, c),
+    collectedText: formatMoney(report.totalCollected, c),
+    collectedPct: pct,
+    pendingText: formatMoney(report.totalPending, c),
+    hasPending: report.totalPending > 0,
+    roomsSummary: `Rooms: ${report.counts.occupied} Occupied / ${report.counts.vacant} Vacant`,
+    billsSummary: `Bills: ${report.counts.paid} Paid • ${report.counts.partial} Partial • ${report.counts.pending} Pending`,
+    rows: report.rows.map((r) => ({
+      roomNumber: String(r.roomNumber || '—'),
+      tenantName: String(r.tenantName || '—'),
+      totalText: r.bill ? formatMoney(r.total, c) : '—',
+      paidText: r.bill ? formatMoney(r.paidAmount, c) : '—',
+      balanceText: r.bill ? formatMoney(r.balance, c) : '—',
+      status: r.status,
+      statusLabel:
+        r.status === 'paid'
+          ? 'PAID'
+          : r.status === 'partial'
+            ? 'PARTIAL'
+            : r.status === 'pending'
+              ? 'PENDING'
+              : r.status === 'unbilled'
+                ? 'NO BILL'
+                : 'VACANT',
+    })),
+  };
+}
+
+export function generateMonthlyReportPdfBlob(report, settings) {
+  const data = buildMonthlyReportPdfPayload(report, settings);
+  const W = 1240;
+  const H = 1754;
+  const pad = 76;
+  const innerW = W - pad * 2;
+  const font = 'system-ui, -apple-system, "Segoe UI", Roboto, "Noto Sans", sans-serif';
+
+  const canvas = document.createElement('canvas');
+  canvas.width = W;
+  canvas.height = H;
+  const ctx = canvas.getContext('2d');
+
+  ctx.fillStyle = '#ffffff';
+  ctx.fillRect(0, 0, W, H);
+  ctx.fillStyle = '#0f766e';
+  ctx.fillRect(0, 0, W, 24);
+
+  let y = 92;
+  ctx.fillStyle = '#0f766e';
+  ctx.font = `800 46px ${font}`;
+  ctx.textAlign = 'left';
+  ctx.fillText(data.propertyName, pad, y);
+  if (data.ownerName || data.ownerPhone) {
+    ctx.fillStyle = '#4f6660';
+    ctx.font = `500 22px ${font}`;
+    const line = [data.ownerName ? `Owner: ${data.ownerName}` : '', data.ownerPhone ? `Ph: ${data.ownerPhone}` : '']
+      .filter(Boolean)
+      .join(' • ');
+    ctx.fillText(line, pad, y + 34);
+  }
+  if (data.propertyAddress) {
+    ctx.fillStyle = '#5b706b';
+    ctx.font = `400 19px ${font}`;
+    ctx.fillText(data.propertyAddress.slice(0, 58), pad, y + (data.ownerName || data.ownerPhone ? 60 : 34));
+  }
+
+  ctx.textAlign = 'right';
+  ctx.fillStyle = '#10231f';
+  ctx.font = `800 32px ${font}`;
+  ctx.fillText('MONTHLY REPORT', W - pad, y - 4);
+  ctx.fillStyle = '#4f6660';
+  ctx.font = `600 22px ${font}`;
+  ctx.fillText(`Month: ${data.monthLabel}`, W - pad, y + 30);
+  ctx.font = `400 20px ${font}`;
+  ctx.fillText(`Date: ${data.issuedDate}`, W - pad, y + 58);
+
+  y += 98;
+  ctx.strokeStyle = '#0f766e';
+  ctx.lineWidth = 4;
+  ctx.beginPath();
+  ctx.moveTo(pad, y);
+  ctx.lineTo(W - pad, y);
+  ctx.stroke();
+
+  y += 38;
+  const kpiW = (innerW - 36) / 3;
+  const kpis = [
+    { label: 'TOTAL EXPECTED', value: data.expectedText, color: '#10231f' },
+    { label: `COLLECTED (${data.collectedPct}%)`, value: data.collectedText, color: '#15803d' },
+    { label: 'PENDING DUE', value: data.pendingText, color: data.hasPending ? '#b91c1c' : '#15803d' },
+  ];
+  kpis.forEach((k, idx) => {
+    const kx = pad + idx * (kpiW + 18);
+    drawRoundRect(ctx, kx, y, kpiW, 110, 14);
+    ctx.fillStyle = '#f2f7f5';
+    ctx.fill();
+    ctx.strokeStyle = '#d4e2dd';
+    ctx.lineWidth = 2;
+    ctx.stroke();
+    ctx.textAlign = 'center';
+    ctx.fillStyle = '#546a64';
+    ctx.font = `700 17px ${font}`;
+    ctx.fillText(k.label, kx + kpiW / 2, y + 38);
+    ctx.fillStyle = k.color;
+    ctx.font = `800 32px ${font}`;
+    ctx.fillText(k.value, kx + kpiW / 2, y + 82);
+  });
+
+  y += 144;
+  ctx.textAlign = 'left';
+  ctx.fillStyle = '#4f6660';
+  ctx.font = `600 21px ${font}`;
+  ctx.fillText(`${data.roomsSummary}   •   ${data.billsSummary}`, pad, y);
+
+  y += 32;
+  // Ledger Table Header
+  drawRoundRect(ctx, pad, y, innerW, 54, 10);
+  ctx.fillStyle = '#0f766e';
+  ctx.fill();
+  ctx.fillStyle = '#ffffff';
+  ctx.font = `700 18px ${font}`;
+  ctx.textAlign = 'left';
+  ctx.fillText('ROOM', pad + 18, y + 34);
+  ctx.fillText('RENTER', pad + 150, y + 34);
+  ctx.textAlign = 'right';
+  ctx.fillText('TOTAL', pad + 620, y + 34);
+  ctx.fillText('PAID', pad + 780, y + 34);
+  ctx.fillText('BALANCE', pad + 940, y + 34);
+  ctx.textAlign = 'center';
+  ctx.fillText('STATUS', W - pad - 70, y + 34);
+  y += 54;
+
+  const maxRows = 18;
+  const displayRows = data.rows.slice(0, maxRows);
+  for (const r of displayRows) {
+    const rowH = 56;
+    ctx.textAlign = 'left';
+    ctx.fillStyle = '#10231f';
+    ctx.font = `700 21px ${font}`;
+    ctx.fillText(r.roomNumber.slice(0, 8), pad + 18, y + 36);
+    ctx.font = `500 21px ${font}`;
+    ctx.fillText(r.tenantName.slice(0, 22), pad + 150, y + 36);
+    ctx.textAlign = 'right';
+    ctx.font = `600 21px ${font}`;
+    ctx.fillText(r.totalText, pad + 620, y + 36);
+    ctx.fillStyle = '#15803d';
+    ctx.fillText(r.paidText, pad + 780, y + 36);
+    ctx.fillStyle = r.status === 'pending' || r.status === 'partial' ? '#b91c1c' : '#4f6660';
+    ctx.fillText(r.balanceText, pad + 940, y + 36);
+
+    const badgeColor =
+      r.status === 'paid'
+        ? '#15803d'
+        : r.status === 'partial'
+          ? '#b45309'
+          : r.status === 'pending'
+            ? '#b91c1c'
+            : '#5b706b';
+    ctx.textAlign = 'center';
+    ctx.fillStyle = badgeColor;
+    ctx.font = `700 16px ${font}`;
+    ctx.fillText(r.statusLabel, W - pad - 70, y + 35);
+
+    y += rowH;
+    ctx.strokeStyle = '#dde6e3';
+    ctx.lineWidth = 1.6;
+    ctx.beginPath();
+    ctx.moveTo(pad, y);
+    ctx.lineTo(W - pad, y);
+    ctx.stroke();
+  }
+
+  if (data.rows.length > maxRows) {
+    ctx.textAlign = 'left';
+    ctx.fillStyle = '#5b706b';
+    ctx.font = `500 19px ${font}`;
+    ctx.fillText(`+ ${data.rows.length - maxRows} more rooms (export CSV for full sheet)`, pad + 18, y + 32);
+  }
+
+  const fy = H - 140;
+  ctx.strokeStyle = '#cbd5d1';
+  ctx.lineWidth = 2;
+  ctx.setLineDash([8, 8]);
+  ctx.beginPath();
+  ctx.moveTo(pad, fy);
+  ctx.lineTo(W - pad, fy);
+  ctx.stroke();
+  ctx.setLineDash([]);
+
+  ctx.textAlign = 'left';
+  ctx.fillStyle = '#607570';
+  ctx.font = `500 20px ${font}`;
+  ctx.fillText('Generated with RentDiary • Offline Room Rent Ledger', pad, fy + 62);
+
+  ctx.strokeStyle = '#4f6660';
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.moveTo(W - pad - 240, fy + 54);
+  ctx.lineTo(W - pad, fy + 54);
+  ctx.stroke();
+  ctx.textAlign = 'center';
+  ctx.fillStyle = '#4f6660';
+  ctx.font = `600 20px ${font}`;
+  ctx.fillText(data.ownerName || 'Owner Signature', W - pad - 120, fy + 86);
+
+  const jpegBytes = dataUrlToBytes(canvas.toDataURL('image/jpeg', 0.9));
+  const pdfBytes = wrapJpegInPdf(jpegBytes, W, H);
+  return {
+    filename: data.filename,
+    blob: new Blob([pdfBytes], { type: 'application/pdf' }),
+    payload: data,
+  };
+}
