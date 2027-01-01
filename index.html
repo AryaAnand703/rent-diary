@@ -1,0 +1,631 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="color-scheme" content="light dark">
+  <meta name="theme-color" content="#0f766e">
+  <meta name="description" content="Offline room rent diary to manage rooms, tenants, monthly bills, WhatsApp messages, and monthly reports right on your phone.">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="RentDiary">
+  <meta name="apple-mobile-web-app-status-bar-style" content="default">
+  <title>RentDiary — Room Rent Manager</title>
+  <link rel="manifest" href="./manifest.webmanifest">
+  <link rel="icon" type="image/svg+xml" href="./icons/icon.svg">
+  <link rel="apple-touch-icon" href="./icons/icon-192.png">
+  <link rel="stylesheet" href="./styles.css">
+</head>
+<body>
+  <header class="app-header">
+    <div class="header-inner">
+      <div class="brand-group">
+        <img src="./icons/icon.svg" alt="" class="brand-logo" width="36" height="36">
+        <div class="brand-text">
+          <div class="brand-title" id="header-property-name">My Rent Diary</div>
+          <div class="brand-subtitle">
+            <span class="offline-dot" aria-hidden="true"></span>
+            <span id="offline-status-text">Offline ready &bull; Saved on phone</span>
+          </div>
+        </div>
+      </div>
+      <div class="header-actions">
+        <button type="button" class="btn btn-primary btn-sm" id="header-quick-add">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
+          <span id="header-quick-add-label">New Bill</span>
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <main class="app-main">
+    <div class="install-banner" id="install-banner" hidden>
+      <div class="install-banner-text">
+        <strong>Install RentDiary on your phone</strong><br>
+        Add it to your home screen to open fast &amp; work completely offline.
+      </div>
+      <div class="action-row">
+        <button type="button" class="btn btn-primary btn-sm" id="btn-install-app">Install</button>
+        <button type="button" class="btn btn-ghost btn-sm" id="btn-dismiss-install" aria-label="Dismiss install banner">Later</button>
+      </div>
+    </div>
+
+    <!-- DIARY / HOME VIEW -->
+    <section class="view-section active" id="view-diary" aria-label="Monthly Rent Diary">
+      <div class="month-bar">
+        <button type="button" class="btn-icon btn-ghost" data-month-shift="-1" aria-label="Previous month">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m15 18-6-6 6-6"/></svg>
+        </button>
+        <div class="month-label-wrap">
+          <span class="month-label" data-month-label>—</span>
+          <button type="button" class="btn btn-soft btn-sm" data-month-today hidden>Today</button>
+        </div>
+        <button type="button" class="btn-icon btn-ghost" data-month-shift="1" aria-label="Next month">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg>
+        </button>
+      </div>
+
+      <div id="diary-hero"></div>
+
+      <div class="action-row" id="diary-quick-actions">
+        <button type="button" class="btn btn-primary btn-grow" id="btn-create-bill">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
+          Create Bill
+        </button>
+        <button type="button" class="btn btn-soft btn-grow" id="btn-autofill-month">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 11l3 3L22 4"/><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/></svg>
+          Auto-fill Month
+        </button>
+      </div>
+
+      <div class="search-box">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
+        <input type="search" id="diary-search" class="search-input" placeholder="Search room number or renter name…" aria-label="Search rooms or renters">
+      </div>
+
+      <div class="chip-row" role="group" aria-label="Filter bills by status" id="diary-filters">
+        <button type="button" class="chip" data-filter="all" aria-pressed="true">All</button>
+        <button type="button" class="chip" data-filter="pending" aria-pressed="false">Pending</button>
+        <button type="button" class="chip" data-filter="partial" aria-pressed="false">Partial</button>
+        <button type="button" class="chip" data-filter="paid" aria-pressed="false">Paid</button>
+        <button type="button" class="chip" data-filter="unbilled" aria-pressed="false">Not Billed</button>
+        <button type="button" class="chip" data-filter="vacant" aria-pressed="false">Vacant</button>
+      </div>
+
+      <div class="card-list" id="diary-list"></div>
+    </section>
+
+    <!-- ROOMS & RENTERS VIEW -->
+    <section class="view-section" id="view-rooms" aria-label="Rooms and Renters">
+      <div class="section-header">
+        <div>
+          <h2 class="section-title">Rooms &amp; Renters</h2>
+          <div class="hint" id="rooms-subtitle">Manage rooms, tenant details &amp; deposits</div>
+        </div>
+        <button type="button" class="btn btn-primary btn-sm" id="btn-add-room">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
+          Add Room
+        </button>
+      </div>
+
+      <div class="search-box">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
+        <input type="search" id="rooms-search" class="search-input" placeholder="Search room, renter name or phone…" aria-label="Search rooms">
+      </div>
+
+      <div class="chip-row" role="group" aria-label="Filter rooms" id="rooms-filters">
+        <button type="button" class="chip" data-room-filter="all" aria-pressed="true">All</button>
+        <button type="button" class="chip" data-room-filter="occupied" aria-pressed="false">Occupied</button>
+        <button type="button" class="chip" data-room-filter="vacant" aria-pressed="false">Vacant</button>
+      </div>
+
+      <div class="card-list" id="rooms-list"></div>
+    </section>
+
+    <!-- MONTHLY REPORT VIEW -->
+    <section class="view-section" id="view-reports" aria-label="Monthly Report">
+      <div class="print-only" id="print-header"></div>
+
+      <div class="month-bar no-print">
+        <button type="button" class="btn-icon btn-ghost" data-month-shift="-1" aria-label="Previous month">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m15 18-6-6 6-6"/></svg>
+        </button>
+        <div class="month-label-wrap">
+          <span class="month-label" data-month-label>—</span>
+          <button type="button" class="btn btn-soft btn-sm" data-month-today hidden>Today</button>
+        </div>
+        <button type="button" class="btn-icon btn-ghost" data-month-shift="1" aria-label="Next month">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg>
+        </button>
+      </div>
+
+      <div class="action-row no-print">
+        <button type="button" class="btn btn-whatsapp btn-grow" id="btn-report-wa">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8v.5z"/></svg>
+          WhatsApp Report
+        </button>
+        <button type="button" class="btn btn-soft" id="btn-report-csv">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+          CSV
+        </button>
+        <button type="button" class="btn" id="btn-report-print">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="6 9 6 2 18 2 18 9"/><path d="M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2"/><rect x="6" y="14" width="12" height="8"/></svg>
+          Print / PDF
+        </button>
+      </div>
+
+      <div id="report-content"></div>
+    </section>
+
+    <!-- SETTINGS & BACKUP VIEW -->
+    <section class="view-section" id="view-settings" aria-label="Settings and Offline Backup">
+      <div class="card">
+        <h2 class="section-title">Property &amp; Billing Defaults</h2>
+        <p class="hint" style="margin:0.25rem 0 0.9rem;">Used on your bills, monthly reports, and WhatsApp messages.</p>
+        <form id="settings-form" class="form-grid">
+          <div class="field">
+            <label for="set-property">Building / Diary Name</label>
+            <input type="text" id="set-property" placeholder="e.g. Sunrise Residency" required data-error="err-set-property">
+            <div class="error-msg" id="err-set-property"><span role="img" aria-label="Error">!</span> Please enter a property or diary name.</div>
+          </div>
+          <div class="field">
+            <label for="set-owner">Owner Name (optional)</label>
+            <input type="text" id="set-owner" placeholder="e.g. Rajesh Sharma">
+          </div>
+          <div class="form-row-2">
+            <div class="field">
+              <label for="set-currency">Currency Symbol</label>
+              <input type="text" id="set-currency" maxlength="4" value="₹" required>
+            </div>
+            <div class="field">
+              <label for="set-cc">WhatsApp Country Code</label>
+              <span class="hint">Digits only (e.g. 91 for India)</span>
+              <input type="text" id="set-cc" inputmode="numeric" pattern="[0-9]{1,4}" value="91" data-error="err-set-cc">
+              <div class="error-msg" id="err-set-cc"><span role="img" aria-label="Error">!</span> Use 1 to 4 digits (e.g. 91).</div>
+            </div>
+          </div>
+          <div class="form-row-2">
+            <div class="field">
+              <label for="set-elec-rate">Default Electricity / Unit</label>
+              <input type="number" id="set-elec-rate" min="0" step="0.5" inputmode="decimal">
+            </div>
+            <div class="field">
+              <label for="set-water">Default Water / Maint.</label>
+              <input type="number" id="set-water" min="0" step="10" inputmode="decimal">
+            </div>
+          </div>
+          <div class="field">
+            <label for="set-upi">UPI ID / Payment Number (optional)</label>
+            <span class="hint">Added automatically to WhatsApp rent bills</span>
+            <input type="text" id="set-upi" placeholder="e.g. name@upi or phone number">
+          </div>
+          <div class="field">
+            <label for="set-pay-note">Payment Note (optional)</label>
+            <input type="text" id="set-pay-note" placeholder="e.g. Please pay by the 5th of every month.">
+          </div>
+          <div class="field">
+            <label for="set-theme">App Theme</label>
+            <select id="set-theme">
+              <option value="system">Follow phone setting (Auto)</option>
+              <option value="light">Light mode</option>
+              <option value="dark">Dark mode</option>
+            </select>
+          </div>
+
+          <hr class="divider">
+          <div style="font-weight:700; font-size:0.92rem;">WhatsApp Message Options</div>
+          <label class="switch-label">
+            <span>Show electricity meter readings</span>
+            <input type="checkbox" id="set-wa-meter">
+          </label>
+          <label class="switch-label">
+            <span>Show previous pending due line</span>
+            <input type="checkbox" id="set-wa-prev">
+          </label>
+          <label class="switch-label">
+            <span>Include UPI ID when balance is due</span>
+            <input type="checkbox" id="set-wa-upi">
+          </label>
+          <label class="switch-label">
+            <span>Include thank-you footer</span>
+            <input type="checkbox" id="set-wa-footer">
+          </label>
+
+          <button type="submit" class="btn btn-primary">Save Settings</button>
+        </form>
+      </div>
+
+      <div class="card">
+        <h2 class="section-title">Offline Data &amp; Backup</h2>
+        <p class="hint" style="margin:0.25rem 0 0.75rem;">All rooms, renters, and bills are saved privately on this phone. Export a backup occasionally so you can restore anytime.</p>
+        <div class="info-box" id="storage-stats-box">Loading storage info…</div>
+        <div class="action-row" style="margin-top:0.85rem;">
+          <button type="button" class="btn btn-primary btn-grow" id="btn-export-backup">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+            Export Backup
+          </button>
+          <button type="button" class="btn btn-soft btn-grow" id="btn-import-backup">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
+            Restore Backup
+          </button>
+          <input type="file" id="import-file-input" accept=".json,application/json" hidden>
+        </div>
+        <div class="action-row" style="margin-top:0.55rem;">
+          <button type="button" class="btn btn-grow" id="btn-load-sample">Load Demo Rooms</button>
+          <button type="button" class="btn btn-danger btn-grow" id="btn-clear-all">Clear All Data</button>
+        </div>
+      </div>
+
+      <div class="card">
+        <h2 class="section-title">How to Use on Your Phone</h2>
+        <div class="info-box" style="margin-top:0.65rem; display:flex; flex-direction:column; gap:0.45rem;">
+          <div><strong>Android (Chrome):</strong> Tap the menu (⋮) &rarr; <strong>Add to Home screen</strong> / <strong>Install app</strong>. It opens like a real app and works offline without internet.</div>
+          <div><strong>iPhone (Safari):</strong> Tap the Share button &rarr; <strong>Add to Home Screen</strong>.</div>
+          <div><strong>WhatsApp Sending:</strong> Creating bills &amp; reports works 100% offline. You only need internet when tapping <em>Send on WhatsApp</em>.</div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <nav class="bottom-nav" aria-label="Main navigation">
+    <div class="bottom-nav-inner">
+      <button type="button" class="nav-btn" data-nav="diary" aria-current="page">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/><path d="M8 7h8M8 11h6"/></svg>
+        Diary
+      </button>
+      <button type="button" class="nav-btn" data-nav="rooms">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 9l9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><polyline points="9 22 9 12 15 12 15 22"/></svg>
+        Rooms
+      </button>
+      <button type="button" class="nav-btn" data-nav="reports">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="18" y1="20" x2="18" y2="10"/><line x1="12" y1="20" x2="12" y2="4"/><line x1="6" y1="20" x2="6" y2="14"/></svg>
+        Reports
+      </button>
+      <button type="button" class="nav-btn" data-nav="settings">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+        Settings
+      </button>
+    </div>
+  </nav>
+
+  <!-- DIALOG: ADD / EDIT ROOM -->
+  <dialog id="dialog-room" closedby="any" aria-labelledby="dialog-room-title">
+    <div class="dialog-header">
+      <h1 id="dialog-room-title">Add Room</h1>
+      <button type="button" class="btn-icon btn-ghost" data-close-dialog="dialog-room" aria-label="Close">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg>
+      </button>
+    </div>
+    <form id="form-room" class="dialog-body">
+      <input type="hidden" id="room-id">
+      <div class="form-row-2">
+        <div class="field">
+          <label for="room-number">Room No. / Name *</label>
+          <input type="text" id="room-number" required placeholder="e.g. 101" autofocus data-error="err-room-number">
+          <div class="error-msg" id="err-room-number"><span role="img" aria-label="Error">!</span> Enter a room number or name.</div>
+        </div>
+        <div class="field">
+          <label for="room-floor">Floor (optional)</label>
+          <input type="text" id="room-floor" placeholder="e.g. Ground, 1st">
+        </div>
+      </div>
+      <div class="form-row-2">
+        <div class="field">
+          <label for="room-type">Room Type</label>
+          <select id="room-type">
+            <option value="Single Room">Single Room</option>
+            <option value="1RK">1RK</option>
+            <option value="1BHK">1BHK</option>
+            <option value="2BHK">2BHK</option>
+            <option value="Shop">Shop</option>
+            <option value="Other">Other</option>
+          </select>
+        </div>
+        <div class="field">
+          <label for="room-rent">Monthly Rent *</label>
+          <input type="number" id="room-rent" min="0" step="any" inputmode="decimal" required placeholder="5000" data-error="err-room-rent">
+          <div class="error-msg" id="err-room-rent"><span role="img" aria-label="Error">!</span> Enter monthly rent (0 or more).</div>
+        </div>
+      </div>
+      <div class="form-row-2">
+        <div class="field">
+          <label for="room-elec-rate">Electricity / Unit</label>
+          <input type="number" id="room-elec-rate" min="0" step="any" inputmode="decimal" placeholder="8">
+        </div>
+        <div class="field">
+          <label for="room-water">Water / Maint. Charge</label>
+          <input type="number" id="room-water" min="0" step="any" inputmode="decimal" placeholder="0">
+        </div>
+      </div>
+      <div class="field">
+        <label for="room-meter">Current Meter Reading</label>
+        <span class="hint">Used as the starting reading for the next bill</span>
+        <input type="number" id="room-meter" min="0" step="any" inputmode="decimal" placeholder="0">
+      </div>
+      <div class="field">
+        <label for="room-notes">Room Notes (optional)</label>
+        <textarea id="room-notes" placeholder="Balcony, parking, fan, bed…"></textarea>
+      </div>
+      <div class="dialog-footer" style="margin:0 -1rem -1rem;">
+        <button type="button" class="btn" data-close-dialog="dialog-room">Cancel</button>
+        <button type="submit" class="btn btn-primary">Save Room</button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- DIALOG: ADD / EDIT RENTER -->
+  <dialog id="dialog-tenant" closedby="any" aria-labelledby="dialog-tenant-title">
+    <div class="dialog-header">
+      <h1 id="dialog-tenant-title">Renter Details</h1>
+      <button type="button" class="btn-icon btn-ghost" data-close-dialog="dialog-tenant" aria-label="Close">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg>
+      </button>
+    </div>
+    <form id="form-tenant" class="dialog-body">
+      <input type="hidden" id="tenant-room-id">
+      <div class="info-box" id="tenant-room-banner"></div>
+      <div class="field">
+        <label for="tenant-name">Renter Full Name *</label>
+        <input type="text" id="tenant-name" required placeholder="e.g. Amit Verma" autofocus data-error="err-tenant-name">
+        <div class="error-msg" id="err-tenant-name"><span role="img" aria-label="Error">!</span> Please enter the renter's name.</div>
+      </div>
+      <div class="form-row-2">
+        <div class="field">
+          <label for="tenant-phone">WhatsApp Phone No.</label>
+          <span class="hint">10 digits or with country code</span>
+          <input type="tel" id="tenant-phone" inputmode="tel" placeholder="9876543210">
+        </div>
+        <div class="field">
+          <label for="tenant-movein">Move-in Date</label>
+          <input type="date" id="tenant-movein">
+        </div>
+      </div>
+      <div class="form-row-2">
+        <div class="field">
+          <label for="tenant-deposit">Security Deposit / Adv.</label>
+          <input type="number" id="tenant-deposit" min="0" step="any" inputmode="decimal" placeholder="0">
+        </div>
+        <div class="field">
+          <label for="tenant-occupants">No. of People</label>
+          <input type="number" id="tenant-occupants" min="1" step="1" inputmode="numeric" value="1">
+        </div>
+      </div>
+      <div class="field">
+        <label for="tenant-idproof">ID Proof Note (optional)</label>
+        <span class="hint">Store only a note (e.g. Aadhaar ending 4821)</span>
+        <input type="text" id="tenant-idproof" placeholder="e.g. Aadhaar ending 4821">
+      </div>
+      <div class="field">
+        <label for="tenant-emergency">Emergency Contact (optional)</label>
+        <input type="tel" id="tenant-emergency" inputmode="tel" placeholder="Family phone number">
+      </div>
+      <div id="tenant-history-wrap" hidden>
+        <hr class="divider">
+        <div style="font-weight:700; font-size:0.86rem; margin-bottom:0.4rem;">Previous Renters</div>
+        <div class="history-list" id="tenant-history-list"></div>
+      </div>
+      <div class="dialog-footer" style="margin:0 -1rem -1rem;">
+        <button type="button" class="btn btn-danger" id="btn-move-out-tenant" hidden>Move Out</button>
+        <button type="button" class="btn" data-close-dialog="dialog-tenant">Cancel</button>
+        <button type="submit" class="btn btn-primary">Save Renter</button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- DIALOG: CREATE / EDIT BILL -->
+  <dialog id="dialog-bill" closedby="any" aria-labelledby="dialog-bill-title">
+    <div class="dialog-header">
+      <h1 id="dialog-bill-title">Create Rent Bill</h1>
+      <button type="button" class="btn-icon btn-ghost" data-close-dialog="dialog-bill" aria-label="Close">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg>
+      </button>
+    </div>
+    <form id="form-bill" class="dialog-body">
+      <input type="hidden" id="bill-id">
+      <div class="form-row-2">
+        <div class="field">
+          <label for="bill-room">Room *</label>
+          <select id="bill-room" required data-error="err-bill-room"></select>
+          <div class="error-msg" id="err-bill-room"><span role="img" aria-label="Error">!</span> Please select a room.</div>
+        </div>
+        <div class="field">
+          <label for="bill-month">Billing Month *</label>
+          <input type="month" id="bill-month" required>
+        </div>
+      </div>
+      <div class="form-row-2">
+        <div class="field">
+          <label for="bill-tenant-name">Renter Name</label>
+          <input type="text" id="bill-tenant-name" placeholder="Tenant name">
+        </div>
+        <div class="field">
+          <label for="bill-rent">Room Rent *</label>
+          <input type="number" id="bill-rent" min="0" step="any" inputmode="decimal" required>
+        </div>
+      </div>
+
+      <div class="card" style="padding:0.75rem; background:var(--surface-alt); border-style:dashed;">
+        <div style="font-size:0.82rem; font-weight:700; margin-bottom:0.5rem;">Electricity Meter Calculation</div>
+        <div class="form-row-2">
+          <div class="field">
+            <label for="bill-prev-meter">Prev Reading</label>
+            <input type="number" id="bill-prev-meter" min="0" step="any" inputmode="decimal" placeholder="0">
+          </div>
+          <div class="field">
+            <label for="bill-curr-meter">Current Reading</label>
+            <input type="number" id="bill-curr-meter" min="0" step="any" inputmode="decimal" placeholder="Enter new">
+          </div>
+        </div>
+        <div class="form-row-2" style="margin-top:0.55rem;">
+          <div class="field">
+            <label for="bill-elec-rate">Rate / Unit</label>
+            <input type="number" id="bill-elec-rate" min="0" step="any" inputmode="decimal" placeholder="8">
+          </div>
+          <div class="field">
+            <label for="bill-elec-override">Direct Amount (opt.)</label>
+            <input type="number" id="bill-elec-override" min="0" step="any" inputmode="decimal" placeholder="Auto">
+          </div>
+        </div>
+        <div class="hint" id="bill-elec-summary" style="margin-top:0.4rem;">Units: 0 &bull; Electricity: ₹0</div>
+      </div>
+
+      <div class="form-row-2">
+        <div class="field">
+          <label for="bill-water">Water / Maint.</label>
+          <input type="number" id="bill-water" min="0" step="any" inputmode="decimal" placeholder="0">
+        </div>
+        <div class="field">
+          <label for="bill-prev-due">Previous Pending Due</label>
+          <input type="number" id="bill-prev-due" min="0" step="any" inputmode="decimal" placeholder="0">
+        </div>
+      </div>
+      <div class="form-row-2">
+        <div class="field">
+          <label for="bill-other-label">Other Label</label>
+          <input type="text" id="bill-other-label" placeholder="e.g. Wi-Fi, Repair">
+        </div>
+        <div class="field">
+          <label for="bill-other">Other Amount</label>
+          <input type="number" id="bill-other" min="0" step="any" inputmode="decimal" placeholder="0">
+        </div>
+      </div>
+      <div class="form-row-2">
+        <div class="field">
+          <label for="bill-discount">Discount</label>
+          <input type="number" id="bill-discount" min="0" step="any" inputmode="decimal" placeholder="0">
+        </div>
+        <div class="field">
+          <label for="bill-paid">Amount Paid Now</label>
+          <input type="number" id="bill-paid" min="0" step="any" inputmode="decimal" placeholder="0">
+        </div>
+      </div>
+      <div class="form-row-2">
+        <div class="field">
+          <label for="bill-pay-mode">Payment Mode</label>
+          <select id="bill-pay-mode">
+            <option value="Cash">Cash</option>
+            <option value="UPI">UPI</option>
+            <option value="Bank Transfer">Bank Transfer</option>
+            <option value="Other">Other</option>
+          </select>
+        </div>
+        <div class="field">
+          <label for="bill-paid-date">Paid Date</label>
+          <input type="date" id="bill-paid-date">
+        </div>
+      </div>
+      <div class="field">
+        <label for="bill-notes">Bill Note (optional)</label>
+        <input type="text" id="bill-notes" placeholder="e.g. Paid half, rest on 10th">
+      </div>
+
+      <div class="calc-preview" id="bill-calc-preview"></div>
+
+      <div class="dialog-footer" style="margin:0 -1rem -1rem;">
+        <button type="button" class="btn btn-danger" id="btn-delete-bill" hidden>Delete</button>
+        <button type="button" class="btn btn-whatsapp" id="btn-save-and-wa">Save &amp; WhatsApp</button>
+        <button type="submit" class="btn btn-primary">Save Bill</button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- DIALOG: RECORD PAYMENT -->
+  <dialog id="dialog-payment" closedby="any" aria-labelledby="dialog-payment-title">
+    <div class="dialog-header">
+      <h1 id="dialog-payment-title">Record Payment</h1>
+      <button type="button" class="btn-icon btn-ghost" data-close-dialog="dialog-payment" aria-label="Close">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg>
+      </button>
+    </div>
+    <form id="form-payment" class="dialog-body">
+      <input type="hidden" id="pay-bill-id">
+      <div class="info-box" id="pay-bill-info"></div>
+      <div class="field">
+        <label for="pay-amount">Total Paid Amount *</label>
+        <input type="number" id="pay-amount" min="0" step="any" inputmode="decimal" required autofocus>
+      </div>
+      <div class="action-row">
+        <button type="button" class="btn btn-soft btn-sm" id="btn-pay-full">Mark Full Paid</button>
+        <button type="button" class="btn btn-sm" id="btn-pay-zero">Reset to 0</button>
+      </div>
+      <div class="form-row-2">
+        <div class="field">
+          <label for="pay-mode">Payment Mode</label>
+          <select id="pay-mode">
+            <option value="Cash">Cash</option>
+            <option value="UPI">UPI</option>
+            <option value="Bank Transfer">Bank Transfer</option>
+            <option value="Other">Other</option>
+          </select>
+        </div>
+        <div class="field">
+          <label for="pay-date">Payment Date</label>
+          <input type="date" id="pay-date">
+        </div>
+      </div>
+      <div class="field">
+        <label for="pay-notes">Note (optional)</label>
+        <input type="text" id="pay-notes" placeholder="e.g. Received via GPay">
+      </div>
+      <div class="dialog-footer" style="margin:0 -1rem -1rem;">
+        <button type="button" class="btn btn-whatsapp" id="btn-pay-save-wa">Save &amp; Receipt</button>
+        <button type="submit" class="btn btn-primary">Save Payment</button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- DIALOG: WHATSAPP SHARE / PREVIEW -->
+  <dialog id="dialog-whatsapp" closedby="any" aria-labelledby="dialog-wa-title">
+    <div class="dialog-header">
+      <h1 id="dialog-wa-title">Send on WhatsApp</h1>
+      <button type="button" class="btn-icon btn-ghost" data-close-dialog="dialog-whatsapp" aria-label="Close">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg>
+      </button>
+    </div>
+    <div class="dialog-body">
+      <div class="segmented" id="wa-template-tabs" role="group" aria-label="Message template">
+        <button type="button" data-wa-mode="bill" aria-pressed="true">Rent Bill</button>
+        <button type="button" data-wa-mode="reminder" aria-pressed="false">Reminder</button>
+        <button type="button" data-wa-mode="receipt" aria-pressed="false">Receipt</button>
+      </div>
+      <div class="field">
+        <label for="wa-phone">WhatsApp Phone Number</label>
+        <span class="hint">Leave blank to pick a contact inside WhatsApp</span>
+        <input type="tel" id="wa-phone" inputmode="tel" placeholder="e.g. 9876543210">
+      </div>
+      <div class="field">
+        <label for="wa-message">Message Preview (editable)</label>
+        <textarea id="wa-message" class="wa-textarea"></textarea>
+      </div>
+      <div class="dialog-footer" style="margin:0 -1rem -1rem;">
+        <button type="button" class="btn" id="btn-wa-copy">Copy</button>
+        <button type="button" class="btn btn-soft" id="btn-wa-native-share" hidden>Share…</button>
+        <a class="btn btn-whatsapp" id="btn-wa-send" href="https://wa.me/" target="_blank" rel="noopener noreferrer">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8v.5z"/></svg>
+          Send on WhatsApp
+        </a>
+      </div>
+    </div>
+  </dialog>
+
+  <!-- DIALOG: CONFIRM -->
+  <dialog id="dialog-confirm" closedby="any" aria-labelledby="dialog-confirm-title">
+    <div class="dialog-header">
+      <h1 id="dialog-confirm-title">Confirm</h1>
+      <button type="button" class="btn-icon btn-ghost" data-close-dialog="dialog-confirm" aria-label="Close">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg>
+      </button>
+    </div>
+    <form method="dialog" class="dialog-body">
+      <p id="dialog-confirm-message" style="margin:0; font-size:0.94rem;"></p>
+      <div class="dialog-footer compact" style="margin:0 -1rem -1rem;">
+        <button type="submit" value="cancel" class="btn" autofocus>Cancel</button>
+        <button type="submit" value="ok" class="btn btn-danger-solid" id="dialog-confirm-ok">Confirm</button>
+      </div>
+    </form>
+  </dialog>
+
+  <div class="toast" id="toast" role="status" aria-live="polite"></div>
+
+  <script type="module" src="./js/app.js"></script>
+</body>
+</html>

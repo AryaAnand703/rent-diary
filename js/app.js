@@ -1,0 +1,1369 @@
+// RentDiary — Main Application Controller
+
+import { store } from './storage.js';
+import {
+  escapeHtml,
+  num,
+  formatMoney,
+  getCurrentMonthKey,
+  getTodayIso,
+  shiftMonthKey,
+  formatMonthLabel,
+  formatDate,
+  buildWhatsAppUrl,
+  computeBillNumbers,
+  buildBillMessage,
+  buildMonthlyReportMessage,
+  triggerDownload,
+  setupDialogFallbacks,
+  setupUserInvalidAria,
+} from './utils.js';
+
+const state = {
+  view: 'diary', // 'diary' | 'rooms' | 'reports' | 'settings'
+  month: getCurrentMonthKey(),
+  diaryFilter: 'all',
+  diarySearch: '',
+  roomFilter: 'all',
+  roomsSearch: '',
+  waContext: null, // { type: 'bill' | 'report', billId?, reportMonth?, mode: 'bill' | 'reminder' | 'receipt' }
+  deferredInstallPrompt: null,
+};
+
+let toastTimer;
+
+function $(selector, root = document) {
+  return root.querySelector(selector);
+}
+
+function showToast(message) {
+  const el = $('#toast');
+  if (!el) return;
+  el.textContent = message;
+  el.classList.add('show');
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => el.classList.remove('show'), 2600);
+}
+
+function applyTheme(theme) {
+  const root = document.documentElement;
+  if (theme === 'light' || theme === 'dark') {
+    root.setAttribute('data-theme', theme);
+  } else {
+    root.removeAttribute('data-theme');
+  }
+}
+
+function openDialog(id) {
+  const dlg = document.getElementById(id);
+  if (dlg && !dlg.open) dlg.showModal();
+  return dlg;
+}
+
+function closeDialog(id) {
+  const dlg = document.getElementById(id);
+  if (dlg && dlg.open) dlg.close();
+}
+
+function confirmAction({ title, message, okLabel = 'Confirm', danger = true }) {
+  return new Promise((resolve) => {
+    const dlg = $('#dialog-confirm');
+    $('#dialog-confirm-title').textContent = title;
+    $('#dialog-confirm-message').textContent = message;
+    const okBtn = $('#dialog-confirm-ok');
+    okBtn.textContent = okLabel;
+    okBtn.className = danger ? 'btn btn-danger-solid' : 'btn btn-primary';
+    dlg.returnValue = '';
+    const onClose = () => {
+      dlg.removeEventListener('close', onClose);
+      const val = dlg.returnValue;
+      dlg.returnValue = '';
+      resolve(val === 'ok');
+    };
+    dlg.addEventListener('close', onClose);
+    dlg.showModal();
+  });
+}
+
+function updateHeader() {
+  const settings = store.getSettings();
+  $('#header-property-name').textContent = settings.propertyName || 'My Rent Diary';
+  const quickBtnLabel = $('#header-quick-add-label');
+  quickBtnLabel.textContent = state.view === 'rooms' ? 'Add Room' : 'New Bill';
+  const offlineText = $('#offline-status-text');
+  if (window.AndroidBridge) {
+    offlineText.textContent = 'Offline Android App • Saved on phone';
+  } else {
+    offlineText.textContent = navigator.onLine
+      ? 'Offline ready • Saved on phone'
+      : 'Offline mode • Saved on phone';
+  }
+}
+
+function updateMonthBars() {
+  const current = getCurrentMonthKey();
+  const label = formatMonthLabel(state.month);
+  document.querySelectorAll('[data-month-label]').forEach((el) => {
+    el.textContent = label;
+  });
+  document.querySelectorAll('[data-month-today]').forEach((btn) => {
+    btn.hidden = state.month === current;
+  });
+}
+
+function switchView(view) {
+  state.view = view;
+  document.querySelectorAll('.view-section').forEach((sec) => {
+    sec.classList.toggle('active', sec.id === `view-${view}`);
+  });
+  document.querySelectorAll('[data-nav]').forEach((btn) => {
+    if (btn.dataset.nav === view) btn.setAttribute('aria-current', 'page');
+    else btn.removeAttribute('aria-current');
+  });
+  updateHeader();
+  renderCurrentView();
+  window.scrollTo({ top: 0, behavior: 'instant' });
+}
+
+function renderCurrentView() {
+  updateHeader();
+  updateMonthBars();
+  if (state.view === 'diary') renderDiary();
+  else if (state.view === 'rooms') renderRooms();
+  else if (state.view === 'reports') renderReports();
+  else if (state.view === 'settings') renderSettings();
+}
+
+function statusBadgeHtml(status) {
+  const map = {
+    paid: ['badge-paid', 'Paid'],
+    partial: ['badge-partial', 'Partial'],
+    pending: ['badge-pending', 'Pending'],
+    unbilled: ['badge-unbilled', 'No Bill'],
+    vacant: ['badge-vacant', 'Vacant'],
+  };
+  const [cls, text] = map[status] || ['badge-vacant', status];
+  return `<span class="badge ${cls}">${text}</span>`;
+}
+
+// ---------- DIARY VIEW ----------
+function renderDiary() {
+  const settings = store.getSettings();
+  const c = settings.currency || '₹';
+  const rep = store.getMonthlyReport(state.month);
+  const pct = rep.totalExpected > 0 ? Math.round((rep.totalCollected / rep.totalExpected) * 100) : 0;
+
+  $('#diary-hero').innerHTML = `
+    <div class="summary-hero">
+      <div class="summary-hero-top">
+        <div>
+          <div class="summary-kicker">Collected &bull; ${escapeHtml(formatMonthLabel(state.month))}</div>
+          <div class="summary-big tabular">${escapeHtml(formatMoney(rep.totalCollected, c))}</div>
+        </div>
+        <div class="summary-pct tabular">${pct}%</div>
+      </div>
+      <div class="progress-track" role="progressbar" aria-valuenow="${pct}" aria-valuemin="0" aria-valuemax="100" aria-label="Monthly collection progress">
+        <div class="progress-fill" style="width:${Math.min(100, pct)}%"></div>
+      </div>
+      <div class="summary-grid">
+        <div class="summary-stat">
+          <div class="summary-stat-label">Expected</div>
+          <div class="summary-stat-value tabular">${escapeHtml(formatMoney(rep.totalExpected, c))}</div>
+        </div>
+        <div class="summary-stat">
+          <div class="summary-stat-label">Pending</div>
+          <div class="summary-stat-value tabular">${escapeHtml(formatMoney(rep.totalPending, c))}</div>
+        </div>
+        <div class="summary-stat">
+          <div class="summary-stat-label">Rooms</div>
+          <div class="summary-stat-value tabular">${rep.counts.occupied}/${rep.counts.totalRooms}</div>
+        </div>
+      </div>
+      <div class="summary-pills">
+        <span class="hero-pill">${rep.counts.paid} Paid</span>
+        <span class="hero-pill">${rep.counts.partial} Partial</span>
+        <span class="hero-pill">${rep.counts.pending} Pending</span>
+        ${rep.counts.unbilled > 0 ? `<span class="hero-pill">${rep.counts.unbilled} Not billed</span>` : ''}
+        <span class="hero-pill">${rep.counts.vacant} Vacant</span>
+      </div>
+    </div>
+  `;
+
+  const autofillBtn = $('#btn-autofill-month');
+  autofillBtn.hidden = rep.counts.unbilled === 0;
+  if (rep.counts.unbilled > 0) {
+    autofillBtn.innerHTML = `
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 11l3 3L22 4"/><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/></svg>
+      Auto-fill ${rep.counts.unbilled} Room${rep.counts.unbilled > 1 ? 's' : ''}
+    `;
+  }
+
+  const listEl = $('#diary-list');
+
+  if (rep.counts.totalRooms === 0 && rep.rows.length === 0) {
+    listEl.innerHTML = `
+      <div class="empty-state">
+        <div class="empty-icon" aria-hidden="true">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 9l9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><polyline points="9 22 9 12 15 12 15 22"/></svg>
+        </div>
+        <h3>Start Your Room Rent Diary</h3>
+        <p>Add your first room &amp; renter to create monthly bills and send WhatsApp reminders — saved privately on your phone.</p>
+        <div class="action-row" style="justify-content:center;">
+          <button type="button" class="btn btn-primary" data-action="new-room">Add First Room</button>
+          <button type="button" class="btn btn-soft" data-action="load-sample">Try Demo Rooms</button>
+        </div>
+      </div>
+    `;
+    return;
+  }
+
+  const q = state.diarySearch.trim().toLowerCase();
+  const filtered = rep.rows.filter((row) => {
+    if (state.diaryFilter !== 'all' && row.status !== state.diaryFilter) return false;
+    if (!q) return true;
+    return (
+      row.roomNumber.toLowerCase().includes(q) ||
+      row.tenantName.toLowerCase().includes(q) ||
+      (row.tenantPhone || '').toLowerCase().includes(q)
+    );
+  });
+
+  if (filtered.length === 0) {
+    listEl.innerHTML = `
+      <div class="empty-state">
+        <h3>No matching entries</h3>
+        <p>Try clearing your search or choosing another status filter.</p>
+      </div>
+    `;
+    return;
+  }
+
+  listEl.innerHTML = filtered
+    .map((row) => {
+      const b = row.bill;
+      if (b) {
+        const parts = [`<span>Rent <strong>${escapeHtml(formatMoney(row.baseRent, c))}</strong></span>`];
+        if (row.elecAmount > 0 || row.elecUnits > 0) {
+          parts.push(
+            `<span>Elec <strong>${escapeHtml(formatMoney(row.elecAmount, c))}</strong>${row.elecUnits > 0 ? ` (${row.elecUnits}u)` : ''}</span>`
+          );
+        }
+        if (row.waterCharge > 0) parts.push(`<span>Water <strong>${escapeHtml(formatMoney(row.waterCharge, c))}</strong></span>`);
+        if (row.otherCharge > 0) {
+          parts.push(`<span>${escapeHtml(b.otherLabel || 'Other')} <strong>${escapeHtml(formatMoney(row.otherCharge, c))}</strong></span>`);
+        }
+        if (row.prevDue > 0) parts.push(`<span>Prev Due <strong>${escapeHtml(formatMoney(row.prevDue, c))}</strong></span>`);
+        if (row.discount > 0) parts.push(`<span>Disc. <strong>-${escapeHtml(formatMoney(row.discount, c))}</strong></span>`);
+
+        const amtSub =
+          row.status === 'paid'
+            ? b.paidDate
+              ? `Paid ${escapeHtml(formatDate(b.paidDate))}`
+              : 'Paid in full'
+            : row.paidAmount > 0
+              ? `Paid ${escapeHtml(formatMoney(row.paidAmount, c))} • Due ${escapeHtml(formatMoney(row.balance, c))}`
+              : `Due ${escapeHtml(formatMoney(row.balance, c))}`;
+
+        return `
+          <article class="item-card status-${row.status}">
+            <div class="item-top">
+              <div class="item-identity">
+                <div class="room-badge">${escapeHtml(row.roomNumber)}</div>
+                <div class="item-title-block">
+                  <div class="item-title">
+                    <span>${escapeHtml(row.tenantName)}</span>
+                    ${statusBadgeHtml(row.status)}
+                  </div>
+                  <div class="item-meta">
+                    ${b.paymentMode && row.paidAmount > 0 ? `${escapeHtml(b.paymentMode)} &bull; ` : ''}${row.tenantPhone ? escapeHtml(row.tenantPhone) : 'No phone saved'}
+                  </div>
+                </div>
+              </div>
+              <div class="item-amount-block">
+                <div class="item-amount tabular">${escapeHtml(formatMoney(row.total, c))}</div>
+                <div class="item-sub-amount tabular">${amtSub}</div>
+              </div>
+            </div>
+            <div class="bill-breakdown">${parts.join('')}</div>
+            <div class="card-actions">
+              <button type="button" class="btn btn-sm ${row.balance > 0 ? 'btn-primary' : 'btn-soft'}" data-action="pay-bill" data-bill-id="${escapeHtml(b.id)}">
+                ${row.balance > 0 ? 'Record Pay' : 'Paid Info'}
+              </button>
+              <button type="button" class="btn btn-whatsapp btn-sm" data-action="wa-bill" data-bill-id="${escapeHtml(b.id)}">
+                WhatsApp
+              </button>
+              <button type="button" class="btn btn-sm" data-action="edit-bill" data-bill-id="${escapeHtml(b.id)}">
+                Edit
+              </button>
+            </div>
+          </article>
+        `;
+      }
+
+      if (row.isOccupied) {
+        return `
+          <article class="item-card status-unbilled">
+            <div class="item-top">
+              <div class="item-identity">
+                <div class="room-badge">${escapeHtml(row.roomNumber)}</div>
+                <div class="item-title-block">
+                  <div class="item-title">
+                    <span>${escapeHtml(row.tenantName)}</span>
+                    ${statusBadgeHtml('unbilled')}
+                  </div>
+                  <div class="item-meta">Base rent ${escapeHtml(formatMoney(row.room.baseRent, c))} &bull; Last meter ${row.room.lastMeterReading}</div>
+                </div>
+              </div>
+              <div class="item-amount-block">
+                <div class="item-amount tabular">${escapeHtml(formatMoney(row.room.baseRent, c))}</div>
+                <div class="item-sub-amount">Base rent</div>
+              </div>
+            </div>
+            <div class="card-actions">
+              <button type="button" class="btn btn-primary btn-sm" data-action="create-bill-room" data-room-id="${escapeHtml(row.roomId)}">
+                + Create Bill
+              </button>
+              <button type="button" class="btn btn-sm" data-action="edit-tenant" data-room-id="${escapeHtml(row.roomId)}">
+                Renter Info
+              </button>
+            </div>
+          </article>
+        `;
+      }
+
+      return `
+        <article class="item-card status-vacant">
+          <div class="item-top">
+            <div class="item-identity">
+              <div class="room-badge vacant">${escapeHtml(row.roomNumber)}</div>
+              <div class="item-title-block">
+                <div class="item-title">
+                  <span>Vacant Room</span>
+                  ${statusBadgeHtml('vacant')}
+                </div>
+                <div class="item-meta">${escapeHtml(row.room?.type || 'Room')}${row.room?.floor ? ` &bull; ${escapeHtml(row.room.floor)}` : ''}</div>
+              </div>
+            </div>
+            <div class="item-amount-block">
+              <div class="item-amount tabular">${escapeHtml(formatMoney(row.room?.baseRent || 0, c))}</div>
+              <div class="item-sub-amount">per month</div>
+            </div>
+          </div>
+          <div class="card-actions">
+            <button type="button" class="btn btn-soft btn-sm" data-action="edit-tenant" data-room-id="${escapeHtml(row.roomId)}">
+              + Add Renter
+            </button>
+            <button type="button" class="btn btn-sm" data-action="edit-room" data-room-id="${escapeHtml(row.roomId)}">
+              Edit Room
+            </button>
+          </div>
+        </article>
+      `;
+    })
+    .join('');
+}
+
+// ---------- ROOMS VIEW ----------
+function renderRooms() {
+  const settings = store.getSettings();
+  const c = settings.currency || '₹';
+  const rooms = store.getRooms();
+  const occupied = rooms.filter((r) => r.activeTenant).length;
+  $('#rooms-subtitle').textContent = `${rooms.length} total • ${occupied} occupied • ${rooms.length - occupied} vacant`;
+
+  const listEl = $('#rooms-list');
+  if (rooms.length === 0) {
+    listEl.innerHTML = `
+      <div class="empty-state">
+        <div class="empty-icon" aria-hidden="true">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 9l9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>
+        </div>
+        <h3>No rooms added yet</h3>
+        <p>Create each room with its monthly rent and electricity rate, then add the renter's name and WhatsApp number.</p>
+        <div class="action-row">
+          <button type="button" class="btn btn-primary" data-action="new-room">+ Add Room</button>
+          <button type="button" class="btn btn-soft" data-action="load-sample">Load Demo Rooms</button>
+        </div>
+      </div>
+    `;
+    return;
+  }
+
+  const q = state.roomsSearch.trim().toLowerCase();
+  const filtered = rooms.filter((room) => {
+    if (state.roomFilter === 'occupied' && !room.activeTenant) return false;
+    if (state.roomFilter === 'vacant' && room.activeTenant) return false;
+    if (!q) return true;
+    return (
+      room.number.toLowerCase().includes(q) ||
+      room.type.toLowerCase().includes(q) ||
+      (room.activeTenant?.name || '').toLowerCase().includes(q) ||
+      (room.activeTenant?.phone || '').toLowerCase().includes(q)
+    );
+  });
+
+  if (filtered.length === 0) {
+    listEl.innerHTML = `<div class="empty-state"><h3>No rooms match your filter</h3></div>`;
+    return;
+  }
+
+  listEl.innerHTML = filtered
+    .map((room) => {
+      const t = room.activeTenant;
+      return `
+        <article class="item-card ${t ? 'status-paid' : 'status-vacant'}">
+          <div class="item-top">
+            <div class="item-identity">
+              <div class="room-badge ${t ? '' : 'vacant'}">${escapeHtml(room.number)}</div>
+              <div class="item-title-block">
+                <div class="item-title">
+                  <span>${t ? escapeHtml(t.name) : 'Vacant'}</span>
+                  ${t ? '<span class="badge badge-paid">Occupied</span>' : '<span class="badge badge-vacant">Vacant</span>'}
+                </div>
+                <div class="item-meta">
+                  ${escapeHtml(room.type)}${room.floor ? ` &bull; ${escapeHtml(room.floor)}` : ''} &bull; Elec ${escapeHtml(c)}${room.elecRate}/u
+                </div>
+              </div>
+            </div>
+            <div class="item-amount-block">
+              <div class="item-amount tabular">${escapeHtml(formatMoney(room.baseRent, c))}</div>
+              <div class="item-sub-amount">Meter: ${room.lastMeterReading}</div>
+            </div>
+          </div>
+          ${
+            t
+              ? `
+                <div class="bill-breakdown">
+                  <span>Phone: <strong>${escapeHtml(t.phone || '—')}</strong></span>
+                  <span>Since: <strong>${escapeHtml(formatDate(t.moveInDate))}</strong></span>
+                  <span>Deposit: <strong>${escapeHtml(formatMoney(t.deposit, c))}</strong></span>
+                  <span>People: <strong>${t.occupants || 1}</strong></span>
+                  ${t.idProofNote ? `<span>ID: <strong>${escapeHtml(t.idProofNote)}</strong></span>` : ''}
+                </div>
+              `
+              : room.notes
+                ? `<div class="bill-breakdown"><span>${escapeHtml(room.notes)}</span></div>`
+                : ''
+          }
+          <div class="card-actions">
+            <button type="button" class="btn btn-sm ${t ? 'btn-soft' : 'btn-primary'}" data-action="edit-tenant" data-room-id="${escapeHtml(room.id)}">
+              ${t ? 'Edit Renter' : '+ Add Renter'}
+            </button>
+            ${
+              t
+                ? `<button type="button" class="btn btn-primary btn-sm" data-action="create-bill-room" data-room-id="${escapeHtml(room.id)}">Bill</button>`
+                : ''
+            }
+            <button type="button" class="btn btn-sm" data-action="edit-room" data-room-id="${escapeHtml(room.id)}">Room</button>
+            <button type="button" class="btn btn-danger btn-sm" data-action="delete-room" data-room-id="${escapeHtml(room.id)}" aria-label="Delete Room ${escapeHtml(room.number)}">Delete</button>
+          </div>
+        </article>
+      `;
+    })
+    .join('');
+}
+
+// ---------- REPORTS VIEW ----------
+function renderReports() {
+  const settings = store.getSettings();
+  const c = settings.currency || '₹';
+  const rep = store.getMonthlyReport(state.month);
+  const trend = store.getTrendData(state.month, 6);
+  const maxTrend = Math.max(1, ...trend.map((t) => Math.max(t.expected, t.collected)));
+  const pct = rep.totalExpected > 0 ? Math.round((rep.totalCollected / rep.totalExpected) * 100) : 0;
+
+  $('#print-header').innerHTML = `
+    <h1 style="font-size:1.35rem; margin:0;">${escapeHtml(settings.propertyName || 'My Rent Diary')} — Monthly Rent Report</h1>
+    <div style="font-size:0.86rem; color:#444; margin-top:0.2rem;">
+      Month: <strong>${escapeHtml(formatMonthLabel(state.month))}</strong> &bull;
+      Generated: ${escapeHtml(formatDate(getTodayIso()))}
+      ${settings.ownerName ? ` &bull; Owner: ${escapeHtml(settings.ownerName)}` : ''}
+    </div>
+  `;
+
+  const modeEntries = Object.entries(rep.byMode);
+  const totalMode = modeEntries.reduce((s, [, v]) => s + v, 0);
+
+  $('#report-content').innerHTML = `
+    <div class="kpi-grid">
+      <div class="kpi-box">
+        <div class="kpi-label">Total Expected</div>
+        <div class="kpi-value tabular">${escapeHtml(formatMoney(rep.totalExpected, c))}</div>
+      </div>
+      <div class="kpi-box">
+        <div class="kpi-label">Collected (${pct}%)</div>
+        <div class="kpi-value ok tabular">${escapeHtml(formatMoney(rep.totalCollected, c))}</div>
+      </div>
+      <div class="kpi-box">
+        <div class="kpi-label">Pending Due</div>
+        <div class="kpi-value ${rep.totalPending > 0 ? 'danger' : 'ok'} tabular">${escapeHtml(formatMoney(rep.totalPending, c))}</div>
+      </div>
+      <div class="kpi-box">
+        <div class="kpi-label">Electricity</div>
+        <div class="kpi-value tabular">${escapeHtml(formatMoney(rep.totalElec, c))}</div>
+        <div class="hint tabular">${rep.totalElecUnits} units</div>
+      </div>
+    </div>
+
+    <div class="card" style="margin-top:0.85rem;">
+      <h2 class="section-title">Charge Breakdown</h2>
+      <div style="margin-top:0.5rem;">
+        <div class="stat-pair"><span>Room Rent</span><strong class="tabular">${escapeHtml(formatMoney(rep.totalRent, c))}</strong></div>
+        <div class="stat-pair"><span>Electricity (${rep.totalElecUnits} units)</span><strong class="tabular">${escapeHtml(formatMoney(rep.totalElec, c))}</strong></div>
+        <div class="stat-pair"><span>Water / Maintenance</span><strong class="tabular">${escapeHtml(formatMoney(rep.totalWater, c))}</strong></div>
+        <div class="stat-pair"><span>Other Charges</span><strong class="tabular">${escapeHtml(formatMoney(rep.totalOther, c))}</strong></div>
+        <div class="stat-pair"><span>Previous Pending Carry-Forward</span><strong class="tabular">${escapeHtml(formatMoney(rep.totalPrevDue, c))}</strong></div>
+        <div class="stat-pair"><span>Discounts Given</span><strong class="tabular">-${escapeHtml(formatMoney(rep.totalDiscount, c))}</strong></div>
+        <hr class="divider">
+        <div class="stat-pair" style="font-size:0.96rem;"><strong>Total Billed</strong><strong class="tabular">${escapeHtml(formatMoney(rep.totalExpected, c))}</strong></div>
+      </div>
+    </div>
+
+    <div class="card" style="margin-top:0.85rem;">
+      <h2 class="section-title">Collection by Payment Mode</h2>
+      <div class="mode-list">
+        ${modeEntries
+          .map(([mode, amount]) => {
+            const w = totalMode > 0 ? Math.round((amount / totalMode) * 100) : 0;
+            return `
+              <div class="mode-row">
+                <div class="mode-row-top">
+                  <span>${escapeHtml(mode)}</span>
+                  <strong class="tabular">${escapeHtml(formatMoney(amount, c))} (${w}%)</strong>
+                </div>
+                <div class="mode-bar-track"><div class="mode-bar-fill" style="width:${w}%"></div></div>
+              </div>
+            `;
+          })
+          .join('')}
+      </div>
+    </div>
+
+    <div class="card" style="margin-top:0.85rem;">
+      <h2 class="section-title">Room-by-Room Ledger</h2>
+      <div class="hint no-print">Swipe table sideways on small phones to see every column.</div>
+      <div class="table-scroll" role="region" aria-label="Monthly room rent ledger table" tabindex="0">
+        <table class="report-table">
+          <thead>
+            <tr>
+              <th class="sticky-col">Room</th>
+              <th>Renter</th>
+              <th class="num">Rent</th>
+              <th class="num">Elec</th>
+              <th class="num">Water/Oth</th>
+              <th class="num">Prev Due</th>
+              <th class="num">Total</th>
+              <th class="num">Paid</th>
+              <th class="num">Balance</th>
+              <th>Status</th>
+            </tr>
+          </thead>
+          <tbody>
+            ${
+              rep.rows.length === 0
+                ? '<tr><td colspan="10" style="text-align:center; padding:1.25rem; color:var(--muted);">No rooms recorded for this month yet.</td></tr>'
+                : rep.rows
+                    .map(
+                      (r) => `
+                        <tr>
+                          <td class="sticky-col"><strong>${escapeHtml(r.roomNumber)}</strong></td>
+                          <td>${escapeHtml(r.tenantName)}</td>
+                          <td class="num">${r.bill ? escapeHtml(formatMoney(r.baseRent, c)) : '—'}</td>
+                          <td class="num">${r.bill ? escapeHtml(formatMoney(r.elecAmount, c)) : '—'}</td>
+                          <td class="num">${r.bill ? escapeHtml(formatMoney(r.waterCharge + r.otherCharge, c)) : '—'}</td>
+                          <td class="num">${r.bill ? escapeHtml(formatMoney(r.prevDue, c)) : '—'}</td>
+                          <td class="num"><strong>${r.bill ? escapeHtml(formatMoney(r.total, c)) : '—'}</strong></td>
+                          <td class="num">${r.bill ? escapeHtml(formatMoney(r.paidAmount, c)) : '—'}</td>
+                          <td class="num">${r.bill ? escapeHtml(formatMoney(r.balance, c)) : '—'}</td>
+                          <td>${statusBadgeHtml(r.status)}</td>
+                        </tr>
+                      `
+                    )
+                    .join('')
+            }
+          </tbody>
+          <tfoot>
+            <tr>
+              <td class="sticky-col">TOTAL</td>
+              <td>${rep.counts.billed} billed</td>
+              <td class="num">${escapeHtml(formatMoney(rep.totalRent, c))}</td>
+              <td class="num">${escapeHtml(formatMoney(rep.totalElec, c))}</td>
+              <td class="num">${escapeHtml(formatMoney(rep.totalWater + rep.totalOther, c))}</td>
+              <td class="num">${escapeHtml(formatMoney(rep.totalPrevDue, c))}</td>
+              <td class="num">${escapeHtml(formatMoney(rep.totalExpected, c))}</td>
+              <td class="num">${escapeHtml(formatMoney(rep.totalCollected, c))}</td>
+              <td class="num">${escapeHtml(formatMoney(rep.totalPending, c))}</td>
+              <td></td>
+            </tr>
+          </tfoot>
+        </table>
+      </div>
+    </div>
+
+    <div class="card no-print" style="margin-top:0.85rem;">
+      <h2 class="section-title">6-Month Collection Trend</h2>
+      <div class="trend-chart" role="img" aria-label="6-month expected vs collected rent bar chart">
+        ${trend
+          .map((t) => {
+            const eh = t.expected > 0 ? Math.max(4, Math.round((t.expected / maxTrend) * 96)) : 3;
+            const ch = t.collected > 0 ? Math.max(4, Math.round((t.collected / maxTrend) * 96)) : 3;
+            return `
+              <div class="trend-col" title="${escapeHtml(formatMonthLabel(t.month))}: Expected ${escapeHtml(formatMoney(t.expected, c))}, Collected ${escapeHtml(formatMoney(t.collected, c))}">
+                <div class="trend-bars">
+                  <div class="trend-bar expected" style="height:${eh}px"></div>
+                  <div class="trend-bar collected" style="height:${ch}px"></div>
+                </div>
+                <span class="trend-label">${escapeHtml(formatMonthLabel(t.month, true).split(' ')[0])}</span>
+              </div>
+            `;
+          })
+          .join('')}
+      </div>
+      <div class="trend-legend">
+        <span><span class="legend-dot" style="background:var(--border)"></span>Expected</span>
+        <span><span class="legend-dot" style="background:var(--brand)"></span>Collected</span>
+      </div>
+    </div>
+  `;
+}
+
+// ---------- SETTINGS VIEW ----------
+function renderSettings() {
+  const s = store.getSettings();
+  $('#set-property').value = s.propertyName || '';
+  $('#set-owner').value = s.ownerName || '';
+  $('#set-currency').value = s.currency || '₹';
+  $('#set-cc').value = s.countryCode || '91';
+  $('#set-elec-rate').value = s.defaultElecRate ?? 8;
+  $('#set-water').value = s.defaultWaterCharge ?? 0;
+  $('#set-upi').value = s.upiId || '';
+  $('#set-pay-note').value = s.paymentNote || '';
+  $('#set-theme').value = s.theme || 'system';
+  $('#set-wa-meter').checked = Boolean(s.includeMeterInWa);
+  $('#set-wa-prev').checked = Boolean(s.includePrevDueInWa);
+  $('#set-wa-upi').checked = Boolean(s.includeUpiInWa);
+  $('#set-wa-footer').checked = Boolean(s.includeFooterInWa);
+
+  const stats = store.getStorageStats();
+  const kb = (stats.bytes / 1024).toFixed(1);
+  $('#storage-stats-box').innerHTML = `
+    <strong>Stored locally on this device:</strong><br>
+    ${stats.rooms} Rooms &bull; ${stats.tenants} Active Renters &bull; ${stats.bills} Bills &bull; ${kb} KB used<br>
+    Last saved: ${escapeHtml(new Date(stats.updatedAt).toLocaleString())}
+  `;
+}
+
+// ---------- ROOM DIALOG ----------
+function openRoomDialog(roomId = null) {
+  const s = store.getSettings();
+  const room = roomId ? store.getRoomById(roomId) : null;
+  $('#dialog-room-title').textContent = room ? `Edit Room ${room.number}` : 'Add Room';
+  $('#room-id').value = room?.id || '';
+  $('#room-number').value = room?.number || '';
+  $('#room-floor').value = room?.floor || '';
+  $('#room-type').value = room?.type || 'Single Room';
+  $('#room-rent').value = room ? room.baseRent : '';
+  $('#room-elec-rate').value = room ? room.elecRate : s.defaultElecRate;
+  $('#room-water').value = room ? room.waterCharge : s.defaultWaterCharge;
+  $('#room-meter').value = room ? room.lastMeterReading : 0;
+  $('#room-notes').value = room?.notes || '';
+  openDialog('dialog-room');
+}
+
+// ---------- TENANT DIALOG ----------
+function openTenantDialog(roomId) {
+  const room = store.getRoomById(roomId);
+  if (!room) return;
+  const c = store.getSettings().currency || '₹';
+  const t = room.activeTenant;
+  $('#dialog-tenant-title').textContent = t ? `Edit Renter — Room ${room.number}` : `Add Renter — Room ${room.number}`;
+  $('#tenant-room-id').value = room.id;
+  $('#tenant-room-banner').innerHTML = `
+    <strong>Room ${escapeHtml(room.number)}</strong> &bull; ${escapeHtml(room.type)} &bull; Base Rent ${escapeHtml(formatMoney(room.baseRent, c))}
+  `;
+  $('#tenant-name').value = t?.name || '';
+  $('#tenant-phone').value = t?.phone || '';
+  $('#tenant-movein').value = t?.moveInDate || getTodayIso();
+  $('#tenant-deposit').value = t?.deposit ?? '';
+  $('#tenant-occupants').value = t?.occupants || 1;
+  $('#tenant-idproof').value = t?.idProofNote || '';
+  $('#tenant-emergency').value = t?.emergencyContact || '';
+  $('#btn-move-out-tenant').hidden = !t;
+
+  const histWrap = $('#tenant-history-wrap');
+  const histList = $('#tenant-history-list');
+  if (room.tenantHistory?.length) {
+    histWrap.hidden = false;
+    histList.innerHTML = room.tenantHistory
+      .map(
+        (h) => `
+          <div class="history-item">
+            <span><strong>${escapeHtml(h.name)}</strong>${h.phone ? ` (${escapeHtml(h.phone)})` : ''}</span>
+            <span class="hint">${escapeHtml(formatDate(h.moveInDate))} → ${escapeHtml(formatDate(h.moveOutDate))}</span>
+          </div>
+        `
+      )
+      .join('');
+  } else {
+    histWrap.hidden = true;
+    histList.innerHTML = '';
+  }
+
+  openDialog('dialog-tenant');
+}
+
+// ---------- BILL DIALOG ----------
+function populateBillRoomSelect(selectedRoomId) {
+  const rooms = store.getRooms();
+  const sel = $('#bill-room');
+  sel.innerHTML = rooms
+    .map(
+      (r) =>
+        `<option value="${escapeHtml(r.id)}" ${r.id === selectedRoomId ? 'selected' : ''}>Room ${escapeHtml(r.number)} — ${escapeHtml(r.activeTenant?.name || 'Vacant')}</option>`
+    )
+    .join('');
+}
+
+function applyRoomDefaultsToBillForm(roomId, monthKey) {
+  const room = store.getRoomById(roomId);
+  if (!room) return;
+  const carry = store.getCarryForwardForRoom(room.id, monthKey);
+  $('#bill-tenant-name').value = room.activeTenant?.name || '';
+  $('#bill-rent').value = room.baseRent;
+  $('#bill-prev-meter').value = carry.prevMeter;
+  $('#bill-curr-meter').value = '';
+  $('#bill-elec-rate').value = room.elecRate;
+  $('#bill-elec-override').value = '';
+  $('#bill-water').value = room.waterCharge;
+  $('#bill-prev-due').value = carry.prevDue;
+  updateBillCalcPreview();
+}
+
+function readBillFormData() {
+  const roomId = $('#bill-room').value;
+  const room = store.getRoomById(roomId);
+  const overrideRaw = $('#bill-elec-override').value.trim();
+  return {
+    id: $('#bill-id').value || null,
+    roomId,
+    month: $('#bill-month').value || state.month,
+    tenantNameSnapshot: $('#bill-tenant-name').value.trim() || room?.activeTenant?.name || 'Tenant',
+    tenantPhoneSnapshot: room?.activeTenant?.phone || '',
+    baseRent: $('#bill-rent').value,
+    prevMeter: $('#bill-prev-meter').value,
+    currMeter: $('#bill-curr-meter').value.trim(),
+    elecRate: $('#bill-elec-rate').value,
+    elecAmountOverride: overrideRaw === '' ? null : num(overrideRaw),
+    waterCharge: $('#bill-water').value,
+    otherLabel: $('#bill-other-label').value,
+    otherCharge: $('#bill-other').value,
+    prevDue: $('#bill-prev-due').value,
+    discount: $('#bill-discount').value,
+    paidAmount: $('#bill-paid').value,
+    paymentMode: $('#bill-pay-mode').value,
+    paidDate: $('#bill-paid-date').value,
+    notes: $('#bill-notes').value,
+  };
+}
+
+function updateBillCalcPreview() {
+  const c = store.getSettings().currency || '₹';
+  const raw = readBillFormData();
+  const calc = computeBillNumbers(raw);
+
+  const currFilled = raw.currMeter !== '';
+  if (currFilled && num(raw.currMeter) < num(raw.prevMeter)) {
+    $('#bill-elec-summary').textContent = `Current reading is lower than previous reading — check meter value.`;
+  } else {
+    $('#bill-elec-summary').textContent = `Units: ${calc.elecUnits} • Electricity: ${formatMoney(calc.elecAmount, c)}`;
+  }
+
+  $('#bill-calc-preview').innerHTML = `
+    <div class="calc-row"><span>Room Rent</span><span class="tabular">${escapeHtml(formatMoney(calc.baseRent, c))}</span></div>
+    ${calc.elecAmount > 0 ? `<div class="calc-row"><span>Electricity (${calc.elecUnits}u)</span><span class="tabular">${escapeHtml(formatMoney(calc.elecAmount, c))}</span></div>` : ''}
+    ${calc.waterCharge > 0 ? `<div class="calc-row"><span>Water / Maint.</span><span class="tabular">${escapeHtml(formatMoney(calc.waterCharge, c))}</span></div>` : ''}
+    ${calc.otherCharge > 0 ? `<div class="calc-row"><span>${escapeHtml(raw.otherLabel || 'Other')}</span><span class="tabular">${escapeHtml(formatMoney(calc.otherCharge, c))}</span></div>` : ''}
+    ${calc.prevDue > 0 ? `<div class="calc-row"><span>Previous Pending Due</span><span class="tabular">${escapeHtml(formatMoney(calc.prevDue, c))}</span></div>` : ''}
+    ${calc.discount > 0 ? `<div class="calc-row"><span>Discount</span><span class="tabular">-${escapeHtml(formatMoney(calc.discount, c))}</span></div>` : ''}
+    <div class="calc-row total"><span>Total Payable</span><span class="tabular">${escapeHtml(formatMoney(calc.total, c))}</span></div>
+    <div class="calc-row balance ${calc.balance === 0 ? 'zero' : ''}">
+      <span>${calc.balance === 0 ? 'Status: Paid in Full' : 'Balance Due'}</span>
+      <span class="tabular">${escapeHtml(formatMoney(calc.balance, c))}</span>
+    </div>
+  `;
+}
+
+function openBillDialog({ billId = null, roomId = null } = {}) {
+  const rooms = store.getRooms();
+  if (rooms.length === 0) {
+    showToast('Add a room first before creating a bill.');
+    switchView('rooms');
+    openRoomDialog();
+    return;
+  }
+
+  const bill = billId ? store.getBillById(billId) : roomId ? store.getBillForRoomMonth(roomId, state.month) : null;
+  const targetRoomId = bill?.roomId || roomId || rooms.find((r) => r.activeTenant)?.id || rooms[0].id;
+  populateBillRoomSelect(targetRoomId);
+
+  $('#dialog-bill-title').textContent = bill ? `Edit Bill — Room ${bill.roomNumberSnapshot}` : 'Create Rent Bill';
+  $('#bill-id').value = bill?.id || '';
+  $('#bill-month').value = bill?.month || state.month;
+  $('#bill-room').disabled = Boolean(bill);
+  $('#btn-delete-bill').hidden = !bill;
+
+  if (bill) {
+    $('#bill-tenant-name').value = bill.tenantNameSnapshot || '';
+    $('#bill-rent').value = bill.baseRent;
+    $('#bill-prev-meter').value = bill.prevMeter ?? 0;
+    $('#bill-curr-meter').value = bill.currMeter ?? '';
+    $('#bill-elec-rate').value = bill.elecRate ?? store.getSettings().defaultElecRate;
+    $('#bill-elec-override').value = bill.elecAmountOverride ?? '';
+    $('#bill-water').value = bill.waterCharge ?? 0;
+    $('#bill-other-label').value = bill.otherLabel || '';
+    $('#bill-other').value = bill.otherCharge ?? 0;
+    $('#bill-prev-due').value = bill.prevDue ?? 0;
+    $('#bill-discount').value = bill.discount ?? 0;
+    $('#bill-paid').value = bill.paidAmount ?? 0;
+    $('#bill-pay-mode').value = bill.paymentMode || 'Cash';
+    $('#bill-paid-date').value = bill.paidDate || '';
+    $('#bill-notes').value = bill.notes || '';
+  } else {
+    $('#bill-other-label').value = '';
+    $('#bill-other').value = 0;
+    $('#bill-discount').value = 0;
+    $('#bill-paid').value = 0;
+    $('#bill-pay-mode').value = 'Cash';
+    $('#bill-paid-date').value = '';
+    $('#bill-notes').value = '';
+    applyRoomDefaultsToBillForm(targetRoomId, state.month);
+  }
+
+  updateBillCalcPreview();
+  openDialog('dialog-bill');
+}
+
+// ---------- PAYMENT DIALOG ----------
+function openPaymentDialog(billId) {
+  const bill = store.getBillById(billId);
+  if (!bill) return;
+  const c = store.getSettings().currency || '₹';
+  const calc = computeBillNumbers(bill);
+  $('#pay-bill-id').value = bill.id;
+  $('#pay-bill-info').innerHTML = `
+    <strong>Room ${escapeHtml(bill.roomNumberSnapshot)} — ${escapeHtml(bill.tenantNameSnapshot)}</strong><br>
+    ${escapeHtml(formatMonthLabel(bill.month))} &bull; Total Bill: <strong>${escapeHtml(formatMoney(calc.total, c))}</strong> &bull;
+    Current Balance: <strong>${escapeHtml(formatMoney(calc.balance, c))}</strong>
+  `;
+  $('#pay-amount').value = calc.paidAmount > 0 ? calc.paidAmount : calc.total;
+  $('#pay-mode').value = bill.paymentMode || 'UPI';
+  $('#pay-date').value = bill.paidDate || getTodayIso();
+  $('#pay-notes').value = bill.notes || '';
+  openDialog('dialog-payment');
+}
+
+// ---------- WHATSAPP PREVIEW DIALOG ----------
+function refreshWaDialog() {
+  const settings = store.getSettings();
+  const ctx = state.waContext;
+  if (!ctx) return;
+
+  const tabs = $('#wa-template-tabs');
+  if (ctx.type === 'report') {
+    tabs.hidden = true;
+    $('#dialog-wa-title').textContent = 'Send Monthly Report on WhatsApp';
+    const report = store.getMonthlyReport(ctx.reportMonth);
+    const msg = buildMonthlyReportMessage({ report, settings });
+    $('#wa-phone').value = '';
+    $('#wa-message').value = msg;
+  } else {
+    tabs.hidden = false;
+    $('#dialog-wa-title').textContent = 'Send Bill on WhatsApp';
+    const bill = store.getBillById(ctx.billId);
+    if (!bill) return;
+    const room = store.getRoomById(bill.roomId);
+    tabs.querySelectorAll('button').forEach((btn) => {
+      btn.setAttribute('aria-pressed', btn.dataset.waMode === ctx.mode ? 'true' : 'false');
+    });
+    const phone = bill.tenantPhoneSnapshot || room?.activeTenant?.phone || '';
+    $('#wa-phone').value = phone;
+    $('#wa-message').value = buildBillMessage({ bill, room, settings, mode: ctx.mode });
+  }
+
+  updateWaSendHref();
+  $('#btn-wa-native-share').hidden = !(window.AndroidBridge?.shareText || navigator.share);
+}
+
+function updateWaSendHref() {
+  const settings = store.getSettings();
+  const phone = $('#wa-phone').value.trim();
+  const msg = $('#wa-message').value;
+  $('#btn-wa-send').href = buildWhatsAppUrl(phone, msg, settings.countryCode || '91');
+}
+
+function openWhatsAppForBill(billId, mode = null) {
+  const bill = store.getBillById(billId);
+  if (!bill) return;
+  const calc = computeBillNumbers(bill);
+  const autoMode = mode || (calc.balance === 0 ? 'receipt' : 'bill');
+  state.waContext = { type: 'bill', billId, mode: autoMode };
+  refreshWaDialog();
+  openDialog('dialog-whatsapp');
+}
+
+function openWhatsAppForReport(monthKey) {
+  state.waContext = { type: 'report', reportMonth: monthKey };
+  refreshWaDialog();
+  openDialog('dialog-whatsapp');
+}
+
+// ---------- EVENTS ----------
+function bindEvents() {
+  // Bottom nav
+  document.querySelectorAll('[data-nav]').forEach((btn) => {
+    btn.addEventListener('click', () => switchView(btn.dataset.nav));
+  });
+
+  // Header quick add
+  $('#header-quick-add').addEventListener('click', () => {
+    if (state.view === 'rooms') openRoomDialog();
+    else openBillDialog();
+  });
+
+  // Month switchers
+  document.querySelectorAll('[data-month-shift]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      state.month = shiftMonthKey(state.month, Number(btn.dataset.monthShift));
+      renderCurrentView();
+    });
+  });
+  document.querySelectorAll('[data-month-today]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      state.month = getCurrentMonthKey();
+      renderCurrentView();
+    });
+  });
+
+  // Close dialog buttons
+  document.querySelectorAll('[data-close-dialog]').forEach((btn) => {
+    btn.addEventListener('click', () => closeDialog(btn.dataset.closeDialog));
+  });
+
+  // Diary actions
+  $('#btn-create-bill').addEventListener('click', () => openBillDialog());
+  $('#btn-autofill-month').addEventListener('click', () => {
+    const count = store.generateBillsForMonth(state.month);
+    if (count > 0) {
+      showToast(`Created ${count} draft bill${count > 1 ? 's' : ''}. Tap Edit to add meter readings.`);
+      renderCurrentView();
+    } else {
+      showToast('All occupied rooms already have bills for this month.');
+    }
+  });
+  $('#diary-search').addEventListener('input', (e) => {
+    state.diarySearch = e.target.value;
+    renderDiary();
+  });
+  $('#diary-filters').addEventListener('click', (e) => {
+    const btn = e.target.closest('[data-filter]');
+    if (!btn) return;
+    state.diaryFilter = btn.dataset.filter;
+    $('#diary-filters')
+      .querySelectorAll('.chip')
+      .forEach((c) => c.setAttribute('aria-pressed', c === btn ? 'true' : 'false'));
+    renderDiary();
+  });
+
+  // Rooms actions
+  $('#btn-add-room').addEventListener('click', () => openRoomDialog());
+  $('#rooms-search').addEventListener('input', (e) => {
+    state.roomsSearch = e.target.value;
+    renderRooms();
+  });
+  $('#rooms-filters').addEventListener('click', (e) => {
+    const btn = e.target.closest('[data-room-filter]');
+    if (!btn) return;
+    state.roomFilter = btn.dataset.roomFilter;
+    $('#rooms-filters')
+      .querySelectorAll('.chip')
+      .forEach((c) => c.setAttribute('aria-pressed', c === btn ? 'true' : 'false'));
+    renderRooms();
+  });
+
+  // Delegated card actions in main
+  document.querySelector('main').addEventListener('click', async (e) => {
+    const btn = e.target.closest('[data-action]');
+    if (!btn) return;
+    const action = btn.dataset.action;
+    if (action === 'new-room') openRoomDialog();
+    else if (action === 'load-sample') {
+      store.loadSampleData(state.month);
+      showToast('Demo rooms loaded! Try editing bills or WhatsApp preview.');
+      renderCurrentView();
+    } else if (action === 'edit-room') openRoomDialog(btn.dataset.roomId);
+    else if (action === 'edit-tenant') openTenantDialog(btn.dataset.roomId);
+    else if (action === 'create-bill-room') openBillDialog({ roomId: btn.dataset.roomId });
+    else if (action === 'edit-bill') openBillDialog({ billId: btn.dataset.billId });
+    else if (action === 'pay-bill') openPaymentDialog(btn.dataset.billId);
+    else if (action === 'wa-bill') openWhatsAppForBill(btn.dataset.billId);
+    else if (action === 'delete-room') {
+      const room = store.getRoomById(btn.dataset.roomId);
+      if (!room) return;
+      const ok = await confirmAction({
+        title: `Delete Room ${room.number}?`,
+        message: `This will remove Room ${room.number}, its renter details, and all its bills from this phone.`,
+        okLabel: 'Delete Room',
+      });
+      if (ok) {
+        store.deleteRoom(room.id);
+        showToast(`Room ${room.number} deleted.`);
+        renderCurrentView();
+      }
+    }
+  });
+
+  // Report actions
+  $('#btn-report-wa').addEventListener('click', () => openWhatsAppForReport(state.month));
+  $('#btn-report-csv').addEventListener('click', () => {
+    const csv = store.buildMonthlyCsv(state.month);
+    triggerDownload(`rentdiary-report-${state.month}.csv`, csv, 'text/csv;charset=utf-8');
+    showToast('Monthly CSV downloaded!');
+  });
+  $('#btn-report-print').addEventListener('click', () => {
+    if (window.AndroidBridge?.printPage) window.AndroidBridge.printPage();
+    else window.print();
+  });
+
+  // Room form submit
+  $('#form-room').addEventListener('submit', (e) => {
+    e.preventDefault();
+    const id = $('#room-id').value || null;
+    const saved = store.upsertRoom({
+      id,
+      number: $('#room-number').value,
+      floor: $('#room-floor').value,
+      type: $('#room-type').value,
+      baseRent: $('#room-rent').value,
+      elecRate: $('#room-elec-rate').value,
+      waterCharge: $('#room-water').value,
+      lastMeterReading: $('#room-meter').value,
+      notes: $('#room-notes').value,
+    });
+    closeDialog('dialog-room');
+    showToast(id ? `Room ${saved.number} updated.` : `Room ${saved.number} added!`);
+    renderCurrentView();
+  });
+
+  // Tenant form submit & move out
+  $('#form-tenant').addEventListener('submit', (e) => {
+    e.preventDefault();
+    const roomId = $('#tenant-room-id').value;
+    store.saveTenant(roomId, {
+      name: $('#tenant-name').value,
+      phone: $('#tenant-phone').value,
+      moveInDate: $('#tenant-movein').value,
+      deposit: $('#tenant-deposit').value,
+      occupants: $('#tenant-occupants').value,
+      idProofNote: $('#tenant-idproof').value,
+      emergencyContact: $('#tenant-emergency').value,
+    });
+    closeDialog('dialog-tenant');
+    showToast('Renter details saved.');
+    renderCurrentView();
+  });
+
+  $('#btn-move-out-tenant').addEventListener('click', async () => {
+    const roomId = $('#tenant-room-id').value;
+    const room = store.getRoomById(roomId);
+    if (!room?.activeTenant) return;
+    const ok = await confirmAction({
+      title: `Move out ${room.activeTenant.name}?`,
+      message: `Room ${room.number} will become Vacant. Their stay record will be kept in room history.`,
+      okLabel: 'Move Out',
+    });
+    if (ok) {
+      store.moveOutTenant(roomId, getTodayIso());
+      closeDialog('dialog-tenant');
+      showToast(`Room ${room.number} is now vacant.`);
+      renderCurrentView();
+    }
+  });
+
+  // Bill form live calculation & submit
+  $('#bill-room').addEventListener('change', (e) => {
+    applyRoomDefaultsToBillForm(e.target.value, $('#bill-month').value || state.month);
+  });
+  $('#bill-month').addEventListener('change', (e) => {
+    if (!$('#bill-id').value) {
+      applyRoomDefaultsToBillForm($('#bill-room').value, e.target.value || state.month);
+    }
+  });
+  $('#form-bill').addEventListener('input', () => updateBillCalcPreview());
+
+  const saveBillFromForm = (openWaAfter = false) => {
+    const form = $('#form-bill');
+    if (!form.reportValidity()) return;
+    const data = readBillFormData();
+    const existing = data.id ? store.getBillById(data.id) : store.getBillForRoomMonth(data.roomId, data.month);
+    const saved = store.upsertBill({ ...data, id: existing?.id || null });
+    if (saved.month !== state.month) state.month = saved.month;
+    closeDialog('dialog-bill');
+    showToast(`Bill saved for Room ${saved.roomNumberSnapshot}.`);
+    renderCurrentView();
+    if (openWaAfter) openWhatsAppForBill(saved.id);
+  };
+
+  $('#form-bill').addEventListener('submit', (e) => {
+    e.preventDefault();
+    saveBillFromForm(false);
+  });
+  $('#btn-save-and-wa').addEventListener('click', () => saveBillFromForm(true));
+  $('#btn-delete-bill').addEventListener('click', async () => {
+    const billId = $('#bill-id').value;
+    const bill = store.getBillById(billId);
+    if (!bill) return;
+    const ok = await confirmAction({
+      title: `Delete Bill for Room ${bill.roomNumberSnapshot}?`,
+      message: `Remove the ${formatMonthLabel(bill.month)} bill permanently from this phone?`,
+      okLabel: 'Delete Bill',
+    });
+    if (ok) {
+      store.deleteBill(billId);
+      closeDialog('dialog-bill');
+      showToast('Bill deleted.');
+      renderCurrentView();
+    }
+  });
+
+  // Payment dialog
+  $('#btn-pay-full').addEventListener('click', () => {
+    const bill = store.getBillById($('#pay-bill-id').value);
+    if (!bill) return;
+    $('#pay-amount').value = computeBillNumbers(bill).total;
+    if (!$('#pay-date').value) $('#pay-date').value = getTodayIso();
+  });
+  $('#btn-pay-zero').addEventListener('click', () => {
+    $('#pay-amount').value = 0;
+  });
+
+  const savePaymentFromForm = (openReceipt = false) => {
+    const form = $('#form-payment');
+    if (!form.reportValidity()) return;
+    const billId = $('#pay-bill-id').value;
+    store.recordPayment(billId, {
+      amount: $('#pay-amount').value,
+      mode: $('#pay-mode').value,
+      date: $('#pay-date').value || getTodayIso(),
+      notes: $('#pay-notes').value,
+    });
+    closeDialog('dialog-payment');
+    showToast('Payment saved!');
+    renderCurrentView();
+    if (openReceipt) openWhatsAppForBill(billId, 'receipt');
+  };
+
+  $('#form-payment').addEventListener('submit', (e) => {
+    e.preventDefault();
+    savePaymentFromForm(false);
+  });
+  $('#btn-pay-save-wa').addEventListener('click', () => savePaymentFromForm(true));
+
+  // WhatsApp preview dialog
+  $('#wa-template-tabs').addEventListener('click', (e) => {
+    const btn = e.target.closest('[data-wa-mode]');
+    if (!btn || !state.waContext) return;
+    state.waContext.mode = btn.dataset.waMode;
+    refreshWaDialog();
+  });
+  $('#wa-phone').addEventListener('input', updateWaSendHref);
+  $('#wa-message').addEventListener('input', updateWaSendHref);
+
+  $('#btn-wa-send').addEventListener('click', (e) => {
+    if (window.AndroidBridge?.openExternal) {
+      e.preventDefault();
+      window.AndroidBridge.openExternal($('#btn-wa-send').href);
+    }
+  });
+
+  $('#btn-wa-copy').addEventListener('click', async () => {
+    const text = $('#wa-message').value;
+    if (window.AndroidBridge?.copyText) {
+      window.AndroidBridge.copyText(text);
+      return;
+    }
+    try {
+      await navigator.clipboard.writeText(text);
+      showToast('Message copied! Paste in WhatsApp.');
+    } catch {
+      const ta = $('#wa-message');
+      ta.select();
+      document.execCommand('copy');
+      showToast('Message copied!');
+    }
+  });
+
+  $('#btn-wa-native-share').addEventListener('click', async () => {
+    const text = $('#wa-message').value;
+    if (window.AndroidBridge?.shareText) {
+      window.AndroidBridge.shareText(text);
+      return;
+    }
+    try {
+      await navigator.share({ text });
+    } catch {
+      // User cancelled share sheet
+    }
+  });
+
+  // Settings form
+  $('#settings-form').addEventListener('submit', (e) => {
+    e.preventDefault();
+    const updated = store.updateSettings({
+      propertyName: $('#set-property').value.trim(),
+      ownerName: $('#set-owner').value.trim(),
+      currency: $('#set-currency').value.trim() || '₹',
+      countryCode: $('#set-cc').value.replace(/\D/g, '') || '91',
+      defaultElecRate: num($('#set-elec-rate').value, 8),
+      defaultWaterCharge: num($('#set-water').value, 0),
+      upiId: $('#set-upi').value.trim(),
+      paymentNote: $('#set-pay-note').value.trim(),
+      theme: $('#set-theme').value,
+      includeMeterInWa: $('#set-wa-meter').checked,
+      includePrevDueInWa: $('#set-wa-prev').checked,
+      includeUpiInWa: $('#set-wa-upi').checked,
+      includeFooterInWa: $('#set-wa-footer').checked,
+    });
+    applyTheme(updated.theme);
+    updateHeader();
+    showToast('Settings saved on your phone.');
+  });
+
+  $('#set-theme').addEventListener('change', (e) => {
+    applyTheme(e.target.value);
+  });
+
+  // Backup export / import / sample / clear
+  $('#btn-export-backup').addEventListener('click', () => {
+    const json = store.exportBackupJson();
+    triggerDownload(`rentdiary-backup-${getTodayIso()}.json`, json, 'application/json');
+    showToast('Backup file saved to downloads!');
+  });
+  $('#btn-import-backup').addEventListener('click', () => {
+    $('#import-file-input').click();
+  });
+  $('#import-file-input').addEventListener('change', async (e) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    try {
+      const text = await file.text();
+      const ok = await confirmAction({
+        title: 'Restore this backup?',
+        message: 'Your current phone data will be replaced with the data from this backup file.',
+        okLabel: 'Restore',
+        danger: false,
+      });
+      if (!ok) return;
+      const stats = store.importBackupJson(text);
+      applyTheme(store.getSettings().theme);
+      showToast(`Restored ${stats.rooms} rooms & ${stats.bills} bills!`);
+      renderCurrentView();
+    } catch (err) {
+      showToast(err.message || 'Could not restore backup.');
+    }
+  });
+  $('#btn-load-sample').addEventListener('click', async () => {
+    const stats = store.getStorageStats();
+    if (stats.rooms > 0) {
+      const ok = await confirmAction({
+        title: 'Load demo rooms?',
+        message: 'This will replace your current rooms and bills with 4 sample rooms so you can test the app.',
+        okLabel: 'Load Demo',
+      });
+      if (!ok) return;
+    }
+    store.loadSampleData(state.month);
+    showToast('Demo rooms loaded!');
+    renderCurrentView();
+  });
+  $('#btn-clear-all').addEventListener('click', async () => {
+    const ok = await confirmAction({
+      title: 'Clear ALL diary data?',
+      message: 'This permanently deletes all rooms, renters, and bills stored on this phone. Export a backup first if you need it.',
+      okLabel: 'Clear Everything',
+    });
+    if (ok) {
+      store.clearAll();
+      showToast('All data cleared.');
+      renderCurrentView();
+    }
+  });
+
+  // Online / Offline status
+  window.addEventListener('online', updateHeader);
+  window.addEventListener('offline', updateHeader);
+
+  // PWA install prompt
+  window.addEventListener('beforeinstallprompt', (e) => {
+    e.preventDefault();
+    state.deferredInstallPrompt = e;
+    if (sessionStorage.getItem('hideInstallBanner') !== '1') {
+      $('#install-banner').hidden = false;
+    }
+  });
+  $('#btn-install-app').addEventListener('click', async () => {
+    if (!state.deferredInstallPrompt) return;
+    state.deferredInstallPrompt.prompt();
+    const res = await state.deferredInstallPrompt.userChoice;
+    state.deferredInstallPrompt = null;
+    $('#install-banner').hidden = true;
+    if (res.outcome === 'accepted') showToast('RentDiary installed!');
+  });
+  $('#btn-dismiss-install').addEventListener('click', () => {
+    sessionStorage.setItem('hideInstallBanner', '1');
+    $('#install-banner').hidden = true;
+  });
+  window.addEventListener('appinstalled', () => {
+    $('#install-banner').hidden = true;
+    showToast('RentDiary added to your home screen!');
+  });
+}
+
+// ---------- SERVICE WORKER & PERSISTENT STORAGE ----------
+function registerPwa() {
+  if (window.AndroidBridge || location.hostname === 'appassets.androidplatform.net') {
+    return;
+  }
+  if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost' || location.hostname === '127.0.0.1')) {
+    navigator.serviceWorker.register('./sw.js').catch((err) => {
+      console.warn('Service worker registration skipped:', err);
+    });
+  }
+  navigator.storage?.persist?.().catch(() => {});
+}
+
+// Android hardware/gesture Back button integration
+window.__rentDiaryBack = () => {
+  const openDialogs = [...document.querySelectorAll('dialog[open]')];
+  if (openDialogs.length > 0) {
+    openDialogs[openDialogs.length - 1].close();
+    return 'handled';
+  }
+  if (state.view !== 'diary') {
+    switchView('diary');
+    return 'handled';
+  }
+  return 'exit';
+};
+
+// ---------- INIT ----------
+function init() {
+  applyTheme(store.getSettings().theme);
+  setupDialogFallbacks();
+  setupUserInvalidAria();
+  bindEvents();
+  renderCurrentView();
+  registerPwa();
+}
+
+init();

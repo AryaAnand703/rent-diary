@@ -1,0 +1,9 @@
+# Private Android signing keys — never commit to GitHub!
+android/*.keystore
+android/*.jks
+*.idsig
+
+# Local / OS junk
+.DS_Store
+Thumbs.db
+*.log
