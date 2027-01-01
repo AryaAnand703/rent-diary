@@ -135,6 +135,30 @@
       <div class="card-list" id="rooms-list"></div>
     </section>
 
+    <!-- RENTERS DIRECTORY VIEW -->
+    <section class="view-section" id="view-renters" aria-label="All Renters Directory">
+      <div class="section-header">
+        <div>
+          <h2 class="section-title">All Renters</h2>
+          <div class="hint" id="renters-subtitle">Names, addresses, phone numbers &amp; WhatsApp contacts</div>
+        </div>
+      </div>
+
+      <div class="search-box">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
+        <input type="search" id="renters-search" class="search-input" placeholder="Search name, address, phone or room…" aria-label="Search renters">
+      </div>
+
+      <div class="chip-row" role="group" aria-label="Filter renters" id="renters-filters">
+        <button type="button" class="chip" data-renter-filter="active" aria-pressed="true">Current Renters</button>
+        <button type="button" class="chip" data-renter-filter="all" aria-pressed="false">All (incl. Past)</button>
+        <button type="button" class="chip" data-renter-filter="aadhaar" aria-pressed="false">Aadhaar Saved</button>
+        <button type="button" class="chip" data-renter-filter="due" aria-pressed="false">Has Pending Due</button>
+      </div>
+
+      <div class="card-list" id="renters-list"></div>
+    </section>
+
     <!-- MONTHLY REPORT VIEW -->
     <section class="view-section" id="view-reports" aria-label="Monthly Report">
       <div class="print-only" id="print-header"></div>
@@ -272,7 +296,7 @@
       <div class="card">
         <h2 class="section-title">App Updates</h2>
         <p class="hint" style="margin:0.25rem 0 0.65rem;">Automatically checks GitHub Releases for new versions when online. Your rent data &amp; Aadhaar files stay strictly offline on your phone.</p>
-        <div class="info-box" id="update-status-box">Current version: <strong>v1.2.0</strong></div>
+        <div class="info-box" id="update-status-box">Current version: <strong>v1.3.0</strong></div>
         <label class="switch-label" style="margin-top:0.45rem;">
           <span>Auto-check for updates on open</span>
           <input type="checkbox" id="set-auto-update">
@@ -303,6 +327,10 @@
       <button type="button" class="nav-btn" data-nav="rooms">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 9l9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><polyline points="9 22 9 12 15 12 15 22"/></svg>
         Rooms
+      </button>
+      <button type="button" class="nav-btn" data-nav="renters">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>
+        Renters
       </button>
       <button type="button" class="nav-btn" data-nav="reports">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="18" y1="20" x2="18" y2="10"/><line x1="12" y1="20" x2="12" y2="4"/><line x1="6" y1="20" x2="6" y2="14"/></svg>
@@ -710,6 +738,18 @@
         Send PDF on WhatsApp
       </button>
     </div>
+  </dialog>
+
+  <!-- DIALOG: FULL RENTER PROFILE & DETAILS -->
+  <dialog id="dialog-renter-profile" closedby="any" aria-labelledby="dialog-renter-profile-title" class="dialog-wide">
+    <div class="dialog-header">
+      <h1 id="dialog-renter-profile-title">Renter Details</h1>
+      <button type="button" class="btn-icon btn-ghost" data-close-dialog="dialog-renter-profile" aria-label="Close">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg>
+      </button>
+    </div>
+    <div class="dialog-body" id="renter-profile-body"></div>
+    <div class="dialog-footer" id="renter-profile-footer"></div>
   </dialog>
 
   <!-- DIALOG: VIEW SAVED AADHAAR DOCUMENT -->

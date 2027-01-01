@@ -202,6 +202,46 @@ class RentStore {
     this.save();
   }
 
+  getBillsForRoom(roomId) {
+    return this.state.bills
+      .filter((b) => b.roomId === roomId)
+      .sort((a, b) => b.month.localeCompare(a.month));
+  }
+
+  getAllRenters(includePast = false) {
+    const rooms = this.getRooms();
+    const list = [];
+    for (const room of rooms) {
+      if (room.activeTenant) {
+        list.push({
+          roomId: room.id,
+          roomNumber: room.number,
+          roomType: room.type,
+          floor: room.floor,
+          baseRent: room.baseRent,
+          isActive: true,
+          tenant: room.activeTenant,
+          historyIndex: -1,
+        });
+      }
+      if (includePast && Array.isArray(room.tenantHistory)) {
+        room.tenantHistory.forEach((past, idx) => {
+          list.push({
+            roomId: room.id,
+            roomNumber: room.number,
+            roomType: room.type,
+            floor: room.floor,
+            baseRent: room.baseRent,
+            isActive: false,
+            tenant: past,
+            historyIndex: idx,
+          });
+        });
+      }
+    }
+    return list;
+  }
+
   getBillsForMonth(monthKey) {
     return this.state.bills.filter((b) => b.month === monthKey);
   }
@@ -661,6 +701,7 @@ class RentStore {
         id: uid('tenant'),
         name: 'Amit Verma',
         phone: '9876543210',
+        address: '14 Station Road, Boring Canal, Patna, Bihar 800001',
         moveInDate: '2026-04-01',
         deposit: 15000,
         occupants: 2,
@@ -684,6 +725,7 @@ class RentStore {
         id: uid('tenant'),
         name: 'Priya Singh',
         phone: '9812345678',
+        address: '28 Civil Lines, Near Gandhi Park, Prayagraj, UP 211001',
         moveInDate: '2026-06-10',
         deposit: 9000,
         occupants: 1,
@@ -707,6 +749,7 @@ class RentStore {
         id: uid('tenant'),
         name: 'Rahul Nair',
         phone: '9988776655',
+        address: '7 MG Road, Indiranagar, Bengaluru, Karnataka 560038',
         moveInDate: '2026-01-05',
         deposit: 22000,
         occupants: 3,

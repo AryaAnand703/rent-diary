@@ -32,16 +32,18 @@ import {
   formatBytes,
 } from './docs.js';
 
-const APP_VERSION = '1.2.0';
+const APP_VERSION = '1.3.0';
 const UPDATE_REPO = 'AryaAnand703/rent-diary';
 
 const state = {
-  view: 'diary', // 'diary' | 'rooms' | 'reports' | 'settings'
+  view: 'diary', // 'diary' | 'rooms' | 'renters' | 'reports' | 'settings'
   month: getCurrentMonthKey(),
   diaryFilter: 'all',
   diarySearch: '',
   roomFilter: 'all',
   roomsSearch: '',
+  renterFilter: 'active',
+  rentersSearch: '',
   waContext: null, // { type: 'bill' | 'report', billId?, reportMonth?, mode: 'bill' | 'reminder' | 'receipt' }
   pdfBillId: null,
   tenantDocDraft: { front: null, back: null }, // { meta, dataUrl?, pendingSave?, pendingRemove?, oldId? }
@@ -157,6 +159,7 @@ function renderCurrentView() {
   updateMonthBars();
   if (state.view === 'diary') renderDiary();
   else if (state.view === 'rooms') renderRooms();
+  else if (state.view === 'renters') renderRenters();
   else if (state.view === 'reports') renderReports();
   else if (state.view === 'settings') renderSettings();
 }
@@ -483,7 +486,8 @@ function renderRooms() {
             </button>
             ${
               t
-                ? `<button type="button" class="btn btn-primary btn-sm" data-action="create-bill-room" data-room-id="${escapeHtml(room.id)}">Bill</button>`
+                ? `<button type="button" class="btn btn-sm" data-action="view-renter" data-room-id="${escapeHtml(room.id)}" data-history-index="-1">Details</button>
+                   <button type="button" class="btn btn-primary btn-sm" data-action="create-bill-room" data-room-id="${escapeHtml(room.id)}">Bill</button>`
                 : ''
             }
             <button type="button" class="btn btn-sm" data-action="edit-room" data-room-id="${escapeHtml(room.id)}">Room</button>
@@ -493,6 +497,278 @@ function renderRooms() {
       `;
     })
     .join('');
+}
+
+// ---------- RENTERS DIRECTORY VIEW ----------
+function getInitials(name) {
+  const parts = String(name || 'R').trim().split(/\s+/).filter(Boolean);
+  return (parts[0]?.[0] || 'R').toUpperCase() + (parts[1]?.[0] || '').toUpperCase();
+}
+
+function getPendingTotalForRoom(roomId) {
+  return store
+    .getBillsForRoom(roomId)
+    .reduce((sum, b) => sum + computeBillNumbers(b).balance, 0);
+}
+
+function renderRenters() {
+  const settings = store.getSettings();
+  const c = settings.currency || '₹';
+  const cc = settings.countryCode || '91';
+  const includePast = state.renterFilter === 'all';
+  const allActive = store.getAllRenters(false);
+  const allList = store.getAllRenters(includePast);
+  const pastCount = store.getAllRenters(true).length - allActive.length;
+
+  $('#renters-subtitle').textContent = `${allActive.length} current${pastCount > 0 ? ` • ${pastCount} past` : ''} • Call, WhatsApp & full details`;
+
+  const listEl = $('#renters-list');
+  if (allList.length === 0) {
+    listEl.innerHTML = `
+      <div class="empty-state">
+        <div class="empty-icon" aria-hidden="true">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/></svg>
+        </div>
+        <h3>No renters added yet</h3>
+        <p>Add a room and assign a renter to see all names, addresses, phone numbers, and WhatsApp contacts here.</p>
+        <div class="action-row">
+          <button type="button" class="btn btn-primary" data-action="new-room">+ Add Room</button>
+          <button type="button" class="btn btn-soft" data-action="load-sample">Load Demo Rooms</button>
+        </div>
+      </div>
+    `;
+    return;
+  }
+
+  const q = state.rentersSearch.trim().toLowerCase();
+  const enriched = allList.map((entry) => ({
+    ...entry,
+    pendingTotal: entry.isActive ? getPendingTotalForRoom(entry.roomId) : 0,
+  }));
+
+  const filtered = enriched.filter((entry) => {
+    const t = entry.tenant;
+    if (state.renterFilter === 'active' && !entry.isActive) return false;
+    if (state.renterFilter === 'aadhaar' && !(t.aadhaarFront || t.aadhaarBack)) return false;
+    if (state.renterFilter === 'due' && (!entry.isActive || entry.pendingTotal <= 0)) return false;
+    if (!q) return true;
+    return (
+      (t.name || '').toLowerCase().includes(q) ||
+      (t.phone || '').toLowerCase().includes(q) ||
+      (t.address || '').toLowerCase().includes(q) ||
+      (entry.roomNumber || '').toLowerCase().includes(q)
+    );
+  });
+
+  if (filtered.length === 0) {
+    listEl.innerHTML = `<div class="empty-state"><h3>No matching renters</h3><p>Try clearing your search or changing the filter.</p></div>`;
+    return;
+  }
+
+  listEl.innerHTML = filtered
+    .map((entry) => {
+      const t = entry.tenant;
+      const phone = (t.phone || '').trim();
+      const digits = sanitizePhoneDigits(phone, cc);
+      const waHref = digits ? buildWhatsAppUrl(phone, `Hello ${t.name},`, cc) : '';
+      const hasAadhaar = Boolean(t.aadhaarFront || t.aadhaarBack);
+
+      return `
+        <article class="item-card ${entry.isActive ? (entry.pendingTotal > 0 ? 'status-pending' : 'status-paid') : 'status-vacant'}">
+          <div class="item-top">
+            <div class="item-identity">
+              <div class="renter-avatar ${entry.isActive ? '' : 'past'}" aria-hidden="true">${escapeHtml(getInitials(t.name))}</div>
+              <div class="item-title-block">
+                <div class="item-title">
+                  <span>${escapeHtml(t.name)}</span>
+                  <span class="badge ${entry.isActive ? 'badge-unbilled' : 'badge-vacant'}">Room ${escapeHtml(entry.roomNumber)}</span>
+                  ${!entry.isActive ? '<span class="badge badge-vacant">Moved Out</span>' : ''}
+                  ${hasAadhaar ? '<span class="badge badge-paid">Aadhaar</span>' : ''}
+                </div>
+                <div class="item-meta">
+                  ${phone ? `📞 ${escapeHtml(phone)}` : 'No phone saved'}
+                  ${entry.isActive && entry.pendingTotal > 0 ? ` &bull; <strong style="color:var(--danger);">Due ${escapeHtml(formatMoney(entry.pendingTotal, c))}</strong>` : ''}
+                </div>
+              </div>
+            </div>
+          </div>
+          ${
+            t.address
+              ? `<div class="address-line"><strong>Address:</strong> ${escapeHtml(t.address)}</div>`
+              : `<div class="address-line"><em>No address added yet</em></div>`
+          }
+          <div class="card-actions">
+            ${
+              phone
+                ? `<a class="btn btn-sm btn-soft" data-ext-link="tel" href="tel:${escapeHtml(phone.replace(/\s+/g, ''))}">Call</a>`
+                : ''
+            }
+            ${
+              waHref
+                ? `<a class="btn btn-whatsapp btn-sm" data-ext-link="wa" href="${escapeHtml(waHref)}" target="_blank" rel="noopener noreferrer">WhatsApp</a>`
+                : ''
+            }
+            <button type="button" class="btn btn-primary btn-sm" data-action="view-renter" data-room-id="${escapeHtml(entry.roomId)}" data-history-index="${entry.historyIndex}">
+              View Details
+            </button>
+          </div>
+        </article>
+      `;
+    })
+    .join('');
+}
+
+async function openRenterProfileDialog(roomId, historyIndex = -1) {
+  const room = store.getRoomById(roomId);
+  if (!room) return;
+  const isActive = historyIndex < 0;
+  const t = isActive ? room.activeTenant : room.tenantHistory?.[historyIndex];
+  if (!t) return;
+
+  const settings = store.getSettings();
+  const c = settings.currency || '₹';
+  const cc = settings.countryCode || '91';
+  const phone = (t.phone || '').trim();
+  const emergency = (t.emergencyContact || '').trim();
+  const waHref = phone ? buildWhatsAppUrl(phone, `Hello ${t.name},`, cc) : '';
+  const bills = isActive ? store.getBillsForRoom(room.id) : [];
+  const pendingTotal = bills.reduce((sum, b) => sum + computeBillNumbers(b).balance, 0);
+
+  $('#dialog-renter-profile-title').textContent = `${t.name} — Room ${room.number}`;
+
+  const docCardHtml = (side, meta) => {
+    const label = side === 'front' ? 'Aadhaar Front' : 'Aadhaar Back';
+    if (!meta) {
+      return `
+        <div class="profile-doc-card">
+          <div class="doc-slot-title">${label}</div>
+          <div class="doc-slot-preview">Not uploaded</div>
+        </div>
+      `;
+    }
+    const isPdf = meta.mimeType === 'application/pdf';
+    return `
+      <div class="profile-doc-card">
+        <div class="doc-slot-title">${label}</div>
+        <div class="doc-slot-preview" id="profile-doc-preview-${side}">
+          ${isPdf ? `<span class="doc-pdf-badge">PDF • ${escapeHtml(meta.name || 'aadhaar.pdf')}</span>` : 'Loading…'}
+        </div>
+        <button type="button" class="btn btn-soft btn-sm" data-profile-doc-view="${side}">View / Download</button>
+      </div>
+    `;
+  };
+
+  const billRowsHtml =
+    bills.length === 0
+      ? `<div class="hint">No bills recorded for this room yet.</div>`
+      : bills
+          .slice(0, 12)
+          .map((b) => {
+            const calc = computeBillNumbers(b);
+            return `
+              <div class="history-item" style="align-items:center; flex-wrap:wrap;">
+                <div>
+                  <strong>${escapeHtml(formatMonthLabel(b.month))}</strong>
+                  <div class="hint">Total ${escapeHtml(formatMoney(calc.total, c))} • Paid ${escapeHtml(formatMoney(calc.paidAmount, c))}${calc.balance > 0 ? ` • Due ${escapeHtml(formatMoney(calc.balance, c))}` : ''}</div>
+                </div>
+                <div style="display:flex; gap:0.35rem; align-items:center;">
+                  ${statusBadgeHtml(calc.status)}
+                  <button type="button" class="btn btn-sm" data-profile-pdf="${escapeHtml(b.id)}">PDF</button>
+                </div>
+              </div>
+            `;
+          })
+          .join('');
+
+  $('#renter-profile-body').innerHTML = `
+    <div class="profile-hero">
+      <div class="renter-avatar ${isActive ? '' : 'past'}" aria-hidden="true">${escapeHtml(getInitials(t.name))}</div>
+      <div style="min-inline-size:0; flex:1;">
+        <div style="font-size:1.1rem; font-weight:800;">${escapeHtml(t.name)}</div>
+        <div class="hint">Room ${escapeHtml(room.number)} &bull; ${escapeHtml(room.type)}${room.floor ? ` &bull; ${escapeHtml(room.floor)}` : ''}</div>
+        <div style="display:flex; gap:0.35rem; flex-wrap:wrap; margin-top:0.3rem;">
+          ${isActive ? '<span class="badge badge-paid">Current Renter</span>' : '<span class="badge badge-vacant">Moved Out</span>'}
+          ${isActive && pendingTotal > 0 ? `<span class="badge badge-pending">Pending ${escapeHtml(formatMoney(pendingTotal, c))}</span>` : ''}
+        </div>
+      </div>
+    </div>
+
+    <div class="action-row">
+      ${phone ? `<a class="btn btn-soft btn-grow" data-ext-link="tel" href="tel:${escapeHtml(phone.replace(/\s+/g, ''))}">Call ${escapeHtml(phone)}</a>` : ''}
+      ${waHref ? `<a class="btn btn-whatsapp btn-grow" data-ext-link="wa" href="${escapeHtml(waHref)}" target="_blank" rel="noopener noreferrer">Message on WhatsApp</a>` : ''}
+      ${emergency ? `<a class="btn btn-grow" data-ext-link="tel" href="tel:${escapeHtml(emergency.replace(/\s+/g, ''))}">Emergency Call</a>` : ''}
+    </div>
+
+    <div class="profile-detail-list">
+      <div class="profile-detail-row"><span class="profile-detail-label">Phone Number</span><span class="profile-detail-val">${escapeHtml(phone || '—')}</span></div>
+      <div class="profile-detail-row"><span class="profile-detail-label">Permanent Address</span><span class="profile-detail-val">${escapeHtml(t.address || '—')}</span></div>
+      <div class="profile-detail-row"><span class="profile-detail-label">Monthly Rent</span><span class="profile-detail-val tabular">${escapeHtml(formatMoney(room.baseRent, c))}</span></div>
+      <div class="profile-detail-row"><span class="profile-detail-label">Security Deposit</span><span class="profile-detail-val tabular">${escapeHtml(formatMoney(t.deposit || 0, c))}</span></div>
+      <div class="profile-detail-row"><span class="profile-detail-label">Move-in Date</span><span class="profile-detail-val">${escapeHtml(formatDate(t.moveInDate))}</span></div>
+      ${!isActive && t.moveOutDate ? `<div class="profile-detail-row"><span class="profile-detail-label">Move-out Date</span><span class="profile-detail-val">${escapeHtml(formatDate(t.moveOutDate))}</span></div>` : ''}
+      <div class="profile-detail-row"><span class="profile-detail-label">No. of People</span><span class="profile-detail-val">${t.occupants || 1}</span></div>
+      <div class="profile-detail-row"><span class="profile-detail-label">ID Proof Note</span><span class="profile-detail-val">${escapeHtml(t.idProofNote || '—')}</span></div>
+      <div class="profile-detail-row"><span class="profile-detail-label">Emergency Contact</span><span class="profile-detail-val">${escapeHtml(emergency || '—')}</span></div>
+    </div>
+
+    <div>
+      <div style="font-weight:700; font-size:0.9rem; margin-bottom:0.45rem;">Aadhaar Card Documents</div>
+      <div class="profile-doc-grid">
+        ${docCardHtml('front', t.aadhaarFront)}
+        ${docCardHtml('back', t.aadhaarBack)}
+      </div>
+    </div>
+
+    ${
+      isActive
+        ? `
+          <div>
+            <div style="font-weight:700; font-size:0.9rem; margin-bottom:0.45rem;">Billing History</div>
+            <div class="history-list">${billRowsHtml}</div>
+          </div>
+        `
+        : ''
+    }
+  `;
+
+  $('#renter-profile-footer').innerHTML = isActive
+    ? `
+      <button type="button" class="btn" data-close-dialog="dialog-renter-profile">Close</button>
+      <button type="button" class="btn btn-soft" id="btn-profile-edit">Edit Renter</button>
+      <button type="button" class="btn btn-primary" id="btn-profile-bill">Create Bill</button>
+    `
+    : `<button type="button" class="btn btn-primary" data-close-dialog="dialog-renter-profile">Close</button>`;
+
+  state.profileTenant = { roomId, historyIndex, tenant: t };
+
+  // Bind footer actions cleanly
+  $('#btn-profile-edit')?.addEventListener('click', () => {
+    closeDialog('dialog-renter-profile');
+    openTenantDialog(roomId);
+  });
+  $('#btn-profile-bill')?.addEventListener('click', () => {
+    closeDialog('dialog-renter-profile');
+    openBillDialog({ roomId });
+  });
+
+  openDialog('dialog-renter-profile');
+
+  // Hydrate Aadhaar thumbnails from IndexedDB
+  for (const side of ['front', 'back']) {
+    const meta = side === 'front' ? t.aadhaarFront : t.aadhaarBack;
+    if (meta?.id && meta.mimeType !== 'application/pdf') {
+      getDoc(meta.id)
+        .then((rec) => {
+          const box = $(`#profile-doc-preview-${side}`);
+          if (box && rec?.dataUrl) {
+            box.innerHTML = `<img src="${rec.dataUrl}" alt="Aadhaar ${side}" class="doc-thumb">`;
+          } else if (box) {
+            box.textContent = 'File not found';
+          }
+        })
+        .catch(() => {});
+    }
+  }
 }
 
 // ---------- REPORTS VIEW ----------
@@ -1233,6 +1509,73 @@ function bindEvents() {
     renderRooms();
   });
 
+  // Renters directory actions
+  $('#renters-search').addEventListener('input', (e) => {
+    state.rentersSearch = e.target.value;
+    renderRenters();
+  });
+  $('#renters-filters').addEventListener('click', (e) => {
+    const btn = e.target.closest('[data-renter-filter]');
+    if (!btn) return;
+    state.renterFilter = btn.dataset.renterFilter;
+    $('#renters-filters')
+      .querySelectorAll('.chip')
+      .forEach((c) => c.setAttribute('aria-pressed', c === btn ? 'true' : 'false'));
+    renderRenters();
+  });
+
+  // External tel: / WhatsApp links inside Android APK WebView
+  document.addEventListener('click', (e) => {
+    const link = e.target.closest('[data-ext-link]');
+    if (!link) return;
+    if (window.AndroidBridge?.openExternal) {
+      e.preventDefault();
+      window.AndroidBridge.openExternal(link.href);
+    }
+  });
+
+  // Full renter profile modal actions (view Aadhaar / open bill PDF)
+  $('#dialog-renter-profile').addEventListener('click', async (e) => {
+    const pdfBtn = e.target.closest('[data-profile-pdf]');
+    if (pdfBtn) {
+      closeDialog('dialog-renter-profile');
+      openBillPdfDialog(pdfBtn.dataset.profilePdf);
+      return;
+    }
+    const docBtn = e.target.closest('[data-profile-doc-view]');
+    if (docBtn && state.profileTenant?.tenant) {
+      const side = docBtn.dataset.profileDocView;
+      const meta = side === 'front' ? state.profileTenant.tenant.aadhaarFront : state.profileTenant.tenant.aadhaarBack;
+      if (!meta?.id) return;
+      try {
+        const rec = await getDoc(meta.id);
+        if (!rec?.dataUrl) {
+          showToast('Document file not found on this device.');
+          return;
+        }
+        state.viewingDoc = {
+          dataUrl: rec.dataUrl,
+          name: meta.name || `aadhaar-${side}`,
+          mimeType: meta.mimeType || 'image/jpeg',
+          size: meta.size || 0,
+        };
+        $('#dialog-doc-view-title').textContent = `${state.profileTenant.tenant.name} — Aadhaar ${side === 'front' ? 'Front' : 'Back'}`;
+        $('#doc-view-meta').textContent = `${state.viewingDoc.name} • ${formatBytes(state.viewingDoc.size)}`;
+        const container = $('#doc-view-content');
+        if (state.viewingDoc.mimeType === 'application/pdf') {
+          container.innerHTML = window.AndroidBridge
+            ? `<div class="info-box"><strong>PDF saved offline on your phone:</strong><br>${escapeHtml(state.viewingDoc.name)}<br><br>Tap <strong>Download Copy</strong> below to open it.</div>`
+            : `<iframe class="doc-full-frame" src="${rec.dataUrl}" title="Aadhaar PDF preview"></iframe>`;
+        } else {
+          container.innerHTML = `<img src="${rec.dataUrl}" alt="Aadhaar ${side}" class="doc-full-img">`;
+        }
+        openDialog('dialog-doc-view');
+      } catch {
+        showToast('Could not open document.');
+      }
+    }
+  });
+
   // Delegated card actions in main
   document.querySelector('main').addEventListener('click', async (e) => {
     const btn = e.target.closest('[data-action]');
@@ -1245,6 +1588,9 @@ function bindEvents() {
       renderCurrentView();
     } else if (action === 'edit-room') openRoomDialog(btn.dataset.roomId);
     else if (action === 'edit-tenant') openTenantDialog(btn.dataset.roomId);
+    else if (action === 'view-renter') {
+      openRenterProfileDialog(btn.dataset.roomId, Number(btn.dataset.historyIndex ?? -1));
+    }
     else if (action === 'create-bill-room') openBillDialog({ roomId: btn.dataset.roomId });
     else if (action === 'edit-bill') openBillDialog({ billId: btn.dataset.billId });
     else if (action === 'pay-bill') openPaymentDialog(btn.dataset.billId);
