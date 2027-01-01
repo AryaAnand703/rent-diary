@@ -333,7 +333,8 @@ export function renderBillInvoiceHtml({ bill, room, settings }) {
       <div class="inv-header">
         <div>
           <div class="inv-brand">${escapeHtml(property)}</div>
-          ${settings.ownerName ? `<div class="inv-owner">Owner: ${escapeHtml(settings.ownerName)}</div>` : ''}
+          ${settings.ownerName ? `<div class="inv-owner">Owner: ${escapeHtml(settings.ownerName)}${settings.ownerPhone ? ` &bull; ${escapeHtml(settings.ownerPhone)}` : ''}</div>` : settings.ownerPhone ? `<div class="inv-owner">Phone: ${escapeHtml(settings.ownerPhone)}</div>` : ''}
+          ${settings.propertyAddress ? `<div class="inv-owner">${escapeHtml(settings.propertyAddress)}</div>` : ''}
         </div>
         <div class="inv-doc-meta">
           <div class="inv-doc-type">${docType}</div>

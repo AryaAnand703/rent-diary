@@ -57,11 +57,23 @@ public final class BillPdfBuilder {
         c.drawText(data.optString("propertyName", "My Rent Diary"), pad, y, p);
 
         String owner = data.optString("ownerName", "");
-        if (!owner.isEmpty()) {
+        String ownerPhone = data.optString("ownerPhone", "");
+        String propAddr = data.optString("propertyAddress", "");
+        if (!owner.isEmpty() || !ownerPhone.isEmpty()) {
             p.setColor(muted);
             p.setTypeface(Typeface.DEFAULT);
-            p.setTextSize(10.5f);
-            c.drawText("Owner: " + owner, pad, y + 17f, p);
+            p.setTextSize(10f);
+            String ownerLine = (!owner.isEmpty() ? "Owner: " + owner : "")
+                    + (!owner.isEmpty() && !ownerPhone.isEmpty() ? " • " : "")
+                    + (!ownerPhone.isEmpty() ? "Ph: " + ownerPhone : "");
+            c.drawText(ownerLine, pad, y + 15f, p);
+        }
+        if (!propAddr.isEmpty()) {
+            p.setColor(muted);
+            p.setTypeface(Typeface.DEFAULT);
+            p.setTextSize(8.8f);
+            String shortAddr = propAddr.length() > 54 ? propAddr.substring(0, 54) + "…" : propAddr;
+            c.drawText(shortAddr, pad, y + (!owner.isEmpty() || !ownerPhone.isEmpty() ? 27f : 15f), p);
         }
 
         // Right Header: Doc Type, Bill No, Date

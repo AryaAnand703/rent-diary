@@ -18,6 +18,9 @@ export function createDefaultSettings() {
   return {
     propertyName: 'My Rent Diary',
     ownerName: '',
+    ownerPhone: '',
+    ownerEmail: '',
+    propertyAddress: '',
     currency: '₹',
     countryCode: '91',
     defaultElecRate: 8,

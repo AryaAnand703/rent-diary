@@ -935,9 +935,91 @@ function renderReports() {
   `;
 }
 
-// ---------- SETTINGS VIEW ----------
+// ---------- SETTINGS & ABOUT VIEW ----------
+function openOwnerDialog() {
+  const s = store.getSettings();
+  $('#owner-property').value = s.propertyName || '';
+  $('#owner-name').value = s.ownerName || '';
+  $('#owner-phone').value = s.ownerPhone || '';
+  $('#owner-email').value = s.ownerEmail || '';
+  $('#owner-address').value = s.propertyAddress || '';
+  $('#owner-upi').value = s.upiId || '';
+  $('#owner-pay-note').value = s.paymentNote || '';
+  openDialog('dialog-owner');
+}
+
 function renderSettings() {
   const s = store.getSettings();
+  const cc = s.countryCode || '91';
+  const ownerDisplay = s.ownerName || 'Add Owner Name';
+  const ownerPhone = (s.ownerPhone || '').trim();
+  const ownerWaHref = ownerPhone ? buildWhatsAppUrl(ownerPhone, `Hello from ${s.propertyName || 'RentDiary'}`, cc) : '';
+
+  // 1. Owner & Property Profile card
+  $('#owner-profile-card').innerHTML = `
+    <div class="owner-hero">
+      <div class="owner-avatar" aria-hidden="true">${escapeHtml(getInitials(s.ownerName || s.propertyName || 'R'))}</div>
+      <div style="min-inline-size:0; flex:1;">
+        <div style="font-size:1.08rem; font-weight:800;">${escapeHtml(s.propertyName || 'My Rent Diary')}</div>
+        <div class="hint">${escapeHtml(ownerDisplay)}${ownerPhone ? ` &bull; ${escapeHtml(ownerPhone)}` : ''}</div>
+        ${
+          ownerPhone
+            ? `<div style="display:flex; gap:0.4rem; flex-wrap:wrap; margin-top:0.35rem;">
+                <a class="btn btn-sm btn-soft" data-ext-link="tel" href="tel:${escapeHtml(ownerPhone.replace(/\s+/g, ''))}">Call</a>
+                <a class="btn btn-sm btn-whatsapp" data-ext-link="wa" href="${escapeHtml(ownerWaHref)}" target="_blank" rel="noopener noreferrer">WhatsApp</a>
+               </div>`
+            : ''
+        }
+      </div>
+    </div>
+    <div class="profile-detail-list">
+      <div class="profile-detail-row"><span class="profile-detail-label">Building / Diary</span><span class="profile-detail-val">${escapeHtml(s.propertyName || '—')}</span></div>
+      <div class="profile-detail-row"><span class="profile-detail-label">Owner Name</span><span class="profile-detail-val">${escapeHtml(s.ownerName || '—')}</span></div>
+      <div class="profile-detail-row"><span class="profile-detail-label">Phone Number</span><span class="profile-detail-val">${escapeHtml(ownerPhone || '—')}</span></div>
+      <div class="profile-detail-row"><span class="profile-detail-label">Email</span><span class="profile-detail-val">${escapeHtml(s.ownerEmail || '—')}</span></div>
+      <div class="profile-detail-row"><span class="profile-detail-label">Property Address</span><span class="profile-detail-val">${escapeHtml(s.propertyAddress || '—')}</span></div>
+      <div class="profile-detail-row"><span class="profile-detail-label">UPI ID</span><span class="profile-detail-val">${escapeHtml(s.upiId || '—')}</span></div>
+      <div class="profile-detail-row"><span class="profile-detail-label">Payment Note</span><span class="profile-detail-val">${escapeHtml(s.paymentNote || '—')}</span></div>
+    </div>
+  `;
+
+  // 2. Quick Renter Contacts list inside Settings
+  const renters = store.getAllRenters(false);
+  $('#settings-renters-subtitle').textContent = `${renters.length} active renter${renters.length === 1 ? '' : 's'} • Quick call, WhatsApp & address`;
+  const rentersBox = $('#settings-renters-list');
+  if (renters.length === 0) {
+    rentersBox.innerHTML = `<div class="info-box">No active renters yet. Add a room and assign a renter to see quick contacts here.</div>`;
+  } else {
+    rentersBox.innerHTML = renters
+      .map((entry) => {
+        const t = entry.tenant;
+        const phone = (t.phone || '').trim();
+        const waHref = phone ? buildWhatsAppUrl(phone, `Hello ${t.name},`, cc) : '';
+        return `
+          <div class="quick-renter-row">
+            <div class="quick-renter-top">
+              <div style="display:flex; align-items:center; gap:0.55rem; min-inline-size:0;">
+                <div class="renter-avatar" style="width:36px; height:36px; font-size:0.82rem;" aria-hidden="true">${escapeHtml(getInitials(t.name))}</div>
+                <div style="min-inline-size:0;">
+                  <div style="font-weight:700; font-size:0.9rem;">${escapeHtml(t.name)} <span class="badge badge-unbilled">Room ${escapeHtml(entry.roomNumber)}</span></div>
+                  <div class="hint">${phone ? escapeHtml(phone) : 'No phone saved'}</div>
+                </div>
+              </div>
+              ${t.aadhaarFront || t.aadhaarBack ? '<span class="badge badge-paid">Aadhaar</span>' : ''}
+            </div>
+            <div class="quick-renter-addr"><strong>Address:</strong> ${escapeHtml(t.address || 'Not added yet')}</div>
+            <div class="card-actions">
+              ${phone ? `<a class="btn btn-sm btn-soft" data-ext-link="tel" href="tel:${escapeHtml(phone.replace(/\s+/g, ''))}">Call</a>` : ''}
+              ${waHref ? `<a class="btn btn-whatsapp btn-sm" data-ext-link="wa" href="${escapeHtml(waHref)}" target="_blank" rel="noopener noreferrer">WhatsApp</a>` : ''}
+              <button type="button" class="btn btn-sm" data-action="view-renter" data-room-id="${escapeHtml(entry.roomId)}" data-history-index="-1">Details</button>
+            </div>
+          </div>
+        `;
+      })
+      .join('');
+  }
+
+  // 3. Billing & WhatsApp defaults form
   $('#set-property').value = s.propertyName || '';
   $('#set-owner').value = s.ownerName || '';
   $('#set-currency').value = s.currency || '₹';
@@ -952,12 +1034,31 @@ function renderSettings() {
   $('#set-wa-upi').checked = Boolean(s.includeUpiInWa);
   $('#set-wa-footer').checked = Boolean(s.includeFooterInWa);
 
+  // 4. Offline storage stats
   const stats = store.getStorageStats();
   const kb = (stats.bytes / 1024).toFixed(1);
   $('#storage-stats-box').innerHTML = `
     <strong>Stored locally on this device:</strong><br>
     ${stats.rooms} Rooms &bull; ${stats.tenants} Active Renters &bull; ${stats.bills} Bills &bull; ${kb} KB used<br>
     Last saved: ${escapeHtml(new Date(stats.updatedAt).toLocaleString())}
+  `;
+
+  // 5. About summary card
+  const docCount = renters.reduce(
+    (sum, e) => sum + (e.tenant.aadhaarFront ? 1 : 0) + (e.tenant.aadhaarBack ? 1 : 0),
+    0
+  );
+  $('#about-app-summary').innerHTML = `
+    <div class="settings-stats-grid">
+      <div class="settings-stat-box"><strong class="tabular">${stats.rooms}</strong><span>Rooms</span></div>
+      <div class="settings-stat-box"><strong class="tabular">${stats.tenants}</strong><span>Renters</span></div>
+      <div class="settings-stat-box"><strong class="tabular">${stats.bills}</strong><span>Bills</span></div>
+      <div class="settings-stat-box"><strong class="tabular">${docCount}</strong><span>Aadhaar Files</span></div>
+    </div>
+    <div class="info-box">
+      <strong>RentDiary v${escapeHtml(getInstalledVersion())}</strong> &bull; Offline Room Rent Manager<br>
+      Manage rooms, renters, Aadhaar copies, monthly rent bills, PDF receipts, WhatsApp messages, and monthly reports privately on your device.
+    </div>
   `;
 
   $('#set-auto-update').checked = s.autoCheckUpdates !== false;
@@ -1925,6 +2026,26 @@ function bindEvents() {
     }
   });
 
+  // Owner profile dialog & quick renters button
+  $('#btn-edit-owner').addEventListener('click', () => openOwnerDialog());
+  $('#btn-settings-open-renters').addEventListener('click', () => switchView('renters'));
+  $('#form-owner').addEventListener('submit', (e) => {
+    e.preventDefault();
+    store.updateSettings({
+      propertyName: $('#owner-property').value.trim(),
+      ownerName: $('#owner-name').value.trim(),
+      ownerPhone: $('#owner-phone').value.trim(),
+      ownerEmail: $('#owner-email').value.trim(),
+      propertyAddress: $('#owner-address').value.trim(),
+      upiId: $('#owner-upi').value.trim(),
+      paymentNote: $('#owner-pay-note').value.trim(),
+    });
+    closeDialog('dialog-owner');
+    updateHeader();
+    renderSettings();
+    showToast('Owner details saved!');
+  });
+
   // Settings form
   $('#settings-form').addEventListener('submit', (e) => {
     e.preventDefault();
@@ -1946,6 +2067,7 @@ function bindEvents() {
     });
     applyTheme(updated.theme);
     updateHeader();
+    renderSettings();
     showToast('Settings saved on your phone.');
   });
 
@@ -2001,20 +2123,6 @@ function bindEvents() {
     } catch (err) {
       showToast(err.message || 'Could not restore backup.');
     }
-  });
-  $('#btn-load-sample').addEventListener('click', async () => {
-    const stats = store.getStorageStats();
-    if (stats.rooms > 0) {
-      const ok = await confirmAction({
-        title: 'Load demo rooms?',
-        message: 'This will replace your current rooms and bills with 4 sample rooms so you can test the app.',
-        okLabel: 'Load Demo',
-      });
-      if (!ok) return;
-    }
-    store.loadSampleData(state.month);
-    showToast('Demo rooms loaded!');
-    renderCurrentView();
   });
   $('#btn-clear-all').addEventListener('click', async () => {
     const ok = await confirmAction({

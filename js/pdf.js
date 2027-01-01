@@ -94,6 +94,8 @@ export function buildBillPdfPayload(bill, room, settings) {
     filename: getBillPdfFilename(bill, room),
     propertyName: settings.propertyName || 'My Rent Diary',
     ownerName: settings.ownerName || '',
+    ownerPhone: settings.ownerPhone || '',
+    propertyAddress: settings.propertyAddress || '',
     docType,
     invCode,
     issuedDate: formatDate(getTodayIso()),
@@ -224,10 +226,18 @@ export function generateBillPdfBlob(bill, room, settings) {
   ctx.font = `800 48px ${font}`;
   ctx.textAlign = 'left';
   ctx.fillText(data.propertyName, pad, y);
-  if (data.ownerName) {
+  if (data.ownerName || data.ownerPhone) {
     ctx.fillStyle = '#4f6660';
-    ctx.font = `500 24px ${font}`;
-    ctx.fillText(`Owner: ${data.ownerName}`, pad, y + 38);
+    ctx.font = `500 22px ${font}`;
+    const line = [data.ownerName ? `Owner: ${data.ownerName}` : '', data.ownerPhone ? `Ph: ${data.ownerPhone}` : '']
+      .filter(Boolean)
+      .join(' • ');
+    ctx.fillText(line, pad, y + 34);
+  }
+  if (data.propertyAddress) {
+    ctx.fillStyle = '#5b706b';
+    ctx.font = `400 19px ${font}`;
+    ctx.fillText(data.propertyAddress.slice(0, 56), pad, y + (data.ownerName || data.ownerPhone ? 60 : 34));
   }
 
   // Header right: Doc Type, Bill No, Date

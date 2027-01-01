@@ -194,11 +194,33 @@
       <div id="report-content"></div>
     </section>
 
-    <!-- SETTINGS & BACKUP VIEW -->
-    <section class="view-section" id="view-settings" aria-label="Settings and Offline Backup">
+    <!-- SETTINGS & ABOUT VIEW -->
+    <section class="view-section" id="view-settings" aria-label="Settings, Owner About and Contacts">
       <div class="card">
-        <h2 class="section-title">Property &amp; Billing Defaults</h2>
-        <p class="hint" style="margin:0.25rem 0 0.9rem;">Used on your bills, monthly reports, and WhatsApp messages.</p>
+        <div class="section-header" style="margin-bottom:0.75rem;">
+          <div>
+            <h2 class="section-title">About &amp; Owner Profile</h2>
+            <div class="hint">Visible on rent bills, receipts &amp; monthly reports</div>
+          </div>
+          <button type="button" class="btn btn-primary btn-sm" id="btn-edit-owner">Edit Details</button>
+        </div>
+        <div id="owner-profile-card"></div>
+      </div>
+
+      <div class="card">
+        <div class="section-header" style="margin-bottom:0.65rem;">
+          <div>
+            <h2 class="section-title">All Renter Contacts</h2>
+            <div class="hint" id="settings-renters-subtitle">Quick call, WhatsApp &amp; address access</div>
+          </div>
+          <button type="button" class="btn btn-soft btn-sm" id="btn-settings-open-renters">View All</button>
+        </div>
+        <div id="settings-renters-list" class="quick-renter-list"></div>
+      </div>
+
+      <div class="card">
+        <h2 class="section-title">Billing &amp; WhatsApp Defaults</h2>
+        <p class="hint" style="margin:0.25rem 0 0.9rem;">Default rates and message options used when creating bills.</p>
         <form id="settings-form" class="form-grid">
           <div class="field">
             <label for="set-property">Building / Diary Name</label>
@@ -288,7 +310,6 @@
           <input type="file" id="import-file-input" accept=".json,application/json" hidden>
         </div>
         <div class="action-row" style="margin-top:0.55rem;">
-          <button type="button" class="btn btn-grow" id="btn-load-sample">Load Demo Rooms</button>
           <button type="button" class="btn btn-danger btn-grow" id="btn-clear-all">Clear All Data</button>
         </div>
       </div>
@@ -308,12 +329,8 @@
       </div>
 
       <div class="card">
-        <h2 class="section-title">How to Use on Your Phone</h2>
-        <div class="info-box" style="margin-top:0.65rem; display:flex; flex-direction:column; gap:0.45rem;">
-          <div><strong>Android (Chrome):</strong> Tap the menu (⋮) &rarr; <strong>Add to Home screen</strong> / <strong>Install app</strong>. It opens like a real app and works offline without internet.</div>
-          <div><strong>iPhone (Safari):</strong> Tap the Share button &rarr; <strong>Add to Home Screen</strong>.</div>
-          <div><strong>WhatsApp Sending:</strong> Creating bills &amp; reports works 100% offline. You only need internet when tapping <em>Send on WhatsApp</em>.</div>
-        </div>
+        <h2 class="section-title">About RentDiary</h2>
+        <div id="about-app-summary" style="margin-top:0.65rem;"></div>
       </div>
     </section>
   </main>
@@ -738,6 +755,53 @@
         Send PDF on WhatsApp
       </button>
     </div>
+  </dialog>
+
+  <!-- DIALOG: EDIT OWNER PROFILE -->
+  <dialog id="dialog-owner" closedby="any" aria-labelledby="dialog-owner-title">
+    <div class="dialog-header">
+      <h1 id="dialog-owner-title">Edit Owner &amp; Property Details</h1>
+      <button type="button" class="btn-icon btn-ghost" data-close-dialog="dialog-owner" aria-label="Close">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg>
+      </button>
+    </div>
+    <form id="form-owner" class="dialog-body">
+      <div class="field">
+        <label for="owner-property">Building / Property Name *</label>
+        <input type="text" id="owner-property" required placeholder="e.g. Sunrise Residency" autofocus data-error="err-owner-property">
+        <div class="error-msg" id="err-owner-property"><span role="img" aria-label="Error">!</span> Please enter a property or diary name.</div>
+      </div>
+      <div class="field">
+        <label for="owner-name">Owner Full Name</label>
+        <input type="text" id="owner-name" placeholder="e.g. Rajesh Sharma">
+      </div>
+      <div class="form-row-2">
+        <div class="field">
+          <label for="owner-phone">Owner Phone No.</label>
+          <input type="tel" id="owner-phone" inputmode="tel" placeholder="9876543210">
+        </div>
+        <div class="field">
+          <label for="owner-email">Owner Email (opt.)</label>
+          <input type="email" id="owner-email" placeholder="owner@example.com">
+        </div>
+      </div>
+      <div class="field">
+        <label for="owner-address">Building / Property Address</label>
+        <textarea id="owner-address" rows="2" placeholder="Plot/house no., street, city, state, PIN" style="min-height:68px;"></textarea>
+      </div>
+      <div class="field">
+        <label for="owner-upi">UPI ID / Payment Number</label>
+        <input type="text" id="owner-upi" placeholder="e.g. name@upi">
+      </div>
+      <div class="field">
+        <label for="owner-pay-note">Default Payment Note</label>
+        <input type="text" id="owner-pay-note" placeholder="e.g. Please pay by the 5th of every month.">
+      </div>
+      <div class="dialog-footer" style="margin:0 -1rem -1rem;">
+        <button type="button" class="btn" data-close-dialog="dialog-owner">Cancel</button>
+        <button type="submit" class="btn btn-primary">Save Owner Details</button>
+      </div>
+    </form>
   </dialog>
 
   <!-- DIALOG: FULL RENTER PROFILE & DETAILS -->
