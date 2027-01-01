@@ -414,6 +414,28 @@ a:focus-visible {
   font-size: 0.86rem;
 }
 
+.update-banner {
+  background: var(--ok-soft);
+  border-color: var(--ok);
+  margin-bottom: 0.75rem;
+}
+
+.update-progress-wrap {
+  width: 100%;
+  height: 7px;
+  border-radius: var(--radius-pill);
+  background: rgba(21, 128, 61, 0.18);
+  overflow: hidden;
+  margin-top: 0.45rem;
+}
+
+.update-progress-bar {
+  height: 100%;
+  background: var(--ok);
+  border-radius: var(--radius-pill);
+  transition: width 0.2s ease;
+}
+
 /* Cards */
 .card {
   background: var(--surface);
@@ -1452,6 +1474,118 @@ dialog::backdrop {
 .print-only,
 .print-bill-only {
   display: none;
+}
+
+/* Aadhaar Upload & Document Preview */
+.doc-upload-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 0.6rem;
+  margin-top: 0.25rem;
+}
+
+@media (max-width: 420px) {
+  .doc-upload-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+.doc-slot {
+  border: 1.5px dashed var(--border);
+  border-radius: var(--radius-md);
+  background: var(--surface-alt);
+  padding: 0.65rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.45rem;
+}
+
+.doc-slot.has-file {
+  border-style: solid;
+  border-color: var(--brand);
+  background: var(--surface);
+}
+
+.doc-slot-title {
+  font-size: 0.8rem;
+  font-weight: 700;
+  color: var(--text);
+}
+
+.doc-slot-preview {
+  min-height: 54px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 0.76rem;
+  color: var(--muted);
+  text-align: center;
+  border-radius: 8px;
+  overflow: hidden;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  padding: 0.25rem;
+}
+
+.doc-thumb {
+  width: 100%;
+  max-height: 110px;
+  object-fit: cover;
+  border-radius: 6px;
+  display: block;
+}
+
+.doc-pdf-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  padding: 0.35rem 0.6rem;
+  border-radius: 8px;
+  background: var(--danger-soft);
+  color: var(--danger);
+  font-weight: 700;
+  font-size: 0.78rem;
+  word-break: break-all;
+}
+
+.doc-slot-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.35rem;
+}
+
+.doc-slot-actions .btn-sm {
+  flex: 1 1 auto;
+  padding: 0.35rem 0.5rem;
+  font-size: 0.78rem;
+}
+
+.doc-full-img {
+  max-width: 100%;
+  max-height: 62dvh;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  object-fit: contain;
+}
+
+.doc-full-frame {
+  width: 100%;
+  height: 56dvh;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: #ffffff;
+}
+
+.address-line {
+  font-size: 0.8rem;
+  color: var(--muted);
+  background: var(--surface-alt);
+  border-radius: 8px;
+  padding: 0.4rem 0.65rem;
+}
+
+.address-line strong {
+  color: var(--text);
 }
 
 .dialog-wide {

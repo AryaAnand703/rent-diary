@@ -7,8 +7,10 @@ import android.content.ClipboardManager;
 import android.content.ContentValues;
 import android.content.Context;
 import android.content.Intent;
+import android.content.pm.PackageInfo;
 import android.content.pm.PackageManager;
 import android.content.res.AssetManager;
+import android.provider.Settings;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
@@ -29,12 +31,16 @@ import android.webkit.WebViewClient;
 import android.widget.FrameLayout;
 import android.widget.Toast;
 
+import java.io.BufferedReader;
 import java.io.ByteArrayInputStream;
 import java.io.File;
 import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
+import java.io.InputStreamReader;
 import java.io.OutputStream;
+import java.net.HttpURLConnection;
+import java.net.URL;
 import java.nio.charset.StandardCharsets;
 import java.util.HashMap;
 import java.util.Locale;
@@ -307,6 +313,41 @@ public class MainActivity extends Activity {
         }
 
         @JavascriptInterface
+        public boolean saveBinaryFile(String filename, String base64Data, String mimeType) {
+            String safeName = (filename == null || filename.trim().isEmpty()) ? "aadhaar-document" : filename.replaceAll("[^a-zA-Z0-9._-]", "_");
+            String safeMime = (mimeType == null || mimeType.trim().isEmpty()) ? "application/octet-stream" : mimeType.split(";")[0].trim();
+            try {
+                byte[] bytes = android.util.Base64.decode(base64Data == null ? "" : base64Data, android.util.Base64.DEFAULT);
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    ContentValues values = new ContentValues();
+                    values.put(MediaStore.MediaColumns.DISPLAY_NAME, safeName);
+                    values.put(MediaStore.MediaColumns.MIME_TYPE, safeMime);
+                    values.put(MediaStore.MediaColumns.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS);
+                    Uri uri = getContentResolver().insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values);
+                    if (uri == null) throw new IOException("MediaStore returned null URI");
+                    try (OutputStream out = getContentResolver().openOutputStream(uri)) {
+                        if (out == null) throw new IOException("Could not open output stream");
+                        out.write(bytes);
+                    }
+                } else {
+                    File downloads = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS);
+                    if (!downloads.exists()) downloads.mkdirs();
+                    File outFile = new File(downloads, safeName);
+                    try (FileOutputStream fos = new FileOutputStream(outFile)) {
+                        fos.write(bytes);
+                    }
+                }
+                final String msg = "Saved to Downloads: " + safeName;
+                runOnUiThread(() -> Toast.makeText(MainActivity.this, msg, Toast.LENGTH_LONG).show());
+                return true;
+            } catch (Exception e) {
+                final String err = "Could not save file: " + e.getMessage();
+                runOnUiThread(() -> Toast.makeText(MainActivity.this, err, Toast.LENGTH_LONG).show());
+                return false;
+            }
+        }
+
+        @JavascriptInterface
         public void openExternal(String url) {
             if (url == null || url.trim().isEmpty()) return;
             runOnUiThread(() -> openExternalUri(Uri.parse(url)));
@@ -435,7 +476,9 @@ public class MainActivity extends Activity {
                     if (caption != null && !caption.isEmpty()) {
                         intent.putExtra(Intent.EXTRA_TEXT, caption);
                     }
-                    intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                    // ClipData ensures Android 10-15 propagates temporary read permission to WhatsApp and Chooser
+                    intent.setClipData(ClipData.newRawUri(safeName, contentUri));
+                    intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_ACTIVITY_NEW_TASK);
 
                     if (waPkg != null) {
                         intent.setPackage(waPkg);
@@ -448,14 +491,21 @@ public class MainActivity extends Activity {
                             startActivity(intent);
                             return;
                         } catch (Exception ignored) {
-                            // Fall through to generic share sheet
-                            intent.setPackage(null);
+                            // Retry without jid shortcut
                             intent.removeExtra("jid");
+                            try {
+                                startActivity(intent);
+                                return;
+                            } catch (Exception ignored2) {
+                                intent.setPackage(null);
+                            }
                         }
                     }
 
                     try {
-                        startActivity(Intent.createChooser(intent, "Send Bill PDF via WhatsApp"));
+                        Intent chooser = Intent.createChooser(intent, "Send Bill PDF via WhatsApp");
+                        chooser.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_ACTIVITY_NEW_TASK);
+                        startActivity(chooser);
                     } catch (Exception ex) {
                         Toast.makeText(MainActivity.this, "Could not open Share menu.", Toast.LENGTH_SHORT).show();
                     }
@@ -466,6 +516,188 @@ public class MainActivity extends Activity {
                 runOnUiThread(() -> Toast.makeText(MainActivity.this, err, Toast.LENGTH_LONG).show());
                 return false;
             }
+        }
+
+        private void emitJs(String script) {
+            runOnUiThread(() -> {
+                if (webView != null) {
+                    webView.evaluateJavascript(script, null);
+                }
+            });
+        }
+
+        private boolean isAllowedApkUrl(String rawUrl) {
+            if (rawUrl == null) return false;
+            String lower = rawUrl.toLowerCase(Locale.ROOT);
+            return lower.startsWith("https://github.com/")
+                    || lower.startsWith("https://objects.githubusercontent.com/")
+                    || lower.startsWith("https://release-assets.githubusercontent.com/");
+        }
+
+        @JavascriptInterface
+        public String getAppVersion() {
+            try {
+                PackageInfo info = getPackageManager().getPackageInfo(getPackageName(), 0);
+                return info.versionName != null ? info.versionName : "1.0.0";
+            } catch (Exception e) {
+                return "1.0.0";
+            }
+        }
+
+        @JavascriptInterface
+        public void checkForUpdate(String repoSlug) {
+            new Thread(() -> {
+                org.json.JSONObject result = new org.json.JSONObject();
+                try {
+                    String safeRepo = (repoSlug == null ? "" : repoSlug.trim()).replaceAll("[^a-zA-Z0-9._/-]", "");
+                    if (!safeRepo.contains("/")) throw new IllegalArgumentException("Invalid repo");
+                    URL url = new URL("https://api.github.com/repos/" + safeRepo + "/releases/latest");
+                    HttpURLConnection conn = (HttpURLConnection) url.openConnection();
+                    conn.setRequestMethod("GET");
+                    conn.setConnectTimeout(8000);
+                    conn.setReadTimeout(8000);
+                    conn.setRequestProperty("Accept", "application/vnd.github+json");
+                    conn.setRequestProperty("User-Agent", "RentDiary-Android/" + getAppVersion());
+                    int code = conn.getResponseCode();
+                    if (code != 200) {
+                        throw new IOException("HTTP " + code);
+                    }
+                    StringBuilder sb = new StringBuilder();
+                    try (BufferedReader br = new BufferedReader(new InputStreamReader(conn.getInputStream(), StandardCharsets.UTF_8))) {
+                        String line;
+                        while ((line = br.readLine()) != null) sb.append(line);
+                    }
+                    conn.disconnect();
+
+                    org.json.JSONObject release = new org.json.JSONObject(sb.toString());
+                    String tag = release.optString("tag_name", "");
+                    String body = release.optString("body", "");
+                    String htmlUrl = release.optString("html_url", "");
+                    String apkUrl = "";
+                    long apkSize = 0;
+
+                    org.json.JSONArray assets = release.optJSONArray("assets");
+                    if (assets != null) {
+                        for (int i = 0; i < assets.length(); i++) {
+                            org.json.JSONObject asset = assets.optJSONObject(i);
+                            if (asset == null) continue;
+                            String name = asset.optString("name", "").toLowerCase(Locale.ROOT);
+                            if (name.endsWith(".apk")) {
+                                apkUrl = asset.optString("browser_download_url", "");
+                                apkSize = asset.optLong("size", 0);
+                                break;
+                            }
+                        }
+                    }
+
+                    result.put("ok", true);
+                    result.put("currentVersion", getAppVersion());
+                    result.put("latestTag", tag);
+                    result.put("notes", body);
+                    result.put("releaseUrl", htmlUrl);
+                    result.put("apkUrl", apkUrl);
+                    result.put("apkSize", apkSize);
+                } catch (Exception e) {
+                    try {
+                        result.put("ok", false);
+                        result.put("error", e.getMessage() == null ? "Offline" : e.getMessage());
+                    } catch (Exception ignored) {}
+                }
+                emitJs("window.__onUpdateCheckResult && window.__onUpdateCheckResult(" + result.toString() + ")");
+            }).start();
+        }
+
+        @JavascriptInterface
+        public void downloadAndInstallUpdate(String apkUrl, String versionLabel) {
+            if (!isAllowedApkUrl(apkUrl)) {
+                runOnUiThread(() -> Toast.makeText(MainActivity.this, "Blocked untrusted update URL.", Toast.LENGTH_LONG).show());
+                emitJs("window.__onUpdateProgress && window.__onUpdateProgress(-1, 'Untrusted update URL')");
+                return;
+            }
+
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && !getPackageManager().canRequestPackageInstalls()) {
+                runOnUiThread(() -> {
+                    Toast.makeText(MainActivity.this, "Allow 'Install unknown apps' for RentDiary, then tap Update again.", Toast.LENGTH_LONG).show();
+                    try {
+                        Intent permIntent = new Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:" + getPackageName()));
+                        permIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                        startActivity(permIntent);
+                    } catch (Exception ignored) {}
+                });
+                emitJs("window.__onUpdateProgress && window.__onUpdateProgress(-1, 'Allow app installs and tap Update again.')");
+                return;
+            }
+
+            new Thread(() -> {
+                HttpURLConnection conn = null;
+                try {
+                    String currentUrl = apkUrl;
+                    int redirects = 0;
+                    while (redirects < 5) {
+                        if (!isAllowedApkUrl(currentUrl)) {
+                            throw new SecurityException("Redirected to untrusted host");
+                        }
+                        conn = (HttpURLConnection) new URL(currentUrl).openConnection();
+                        conn.setInstanceFollowRedirects(false);
+                        conn.setConnectTimeout(12000);
+                        conn.setReadTimeout(20000);
+                        conn.setRequestProperty("User-Agent", "RentDiary-Android/" + getAppVersion());
+                        int status = conn.getResponseCode();
+                        if (status == HttpURLConnection.HTTP_MOVED_TEMP || status == HttpURLConnection.HTTP_MOVED_PERM || status == HttpURLConnection.HTTP_SEE_OTHER || status == 307 || status == 308) {
+                            String next = conn.getHeaderField("Location");
+                            conn.disconnect();
+                            if (next == null || next.isEmpty()) throw new IOException("Empty redirect");
+                            currentUrl = next;
+                            redirects++;
+                            continue;
+                        }
+                        if (status != 200) throw new IOException("Download failed (HTTP " + status + ")");
+                        break;
+                    }
+                    if (conn == null) throw new IOException("Could not connect");
+
+                    long totalBytes = conn.getContentLengthLong();
+                    File dir = PdfFileProvider.getSharedDir(MainActivity.this);
+                    String safeVer = (versionLabel == null ? "latest" : versionLabel).replaceAll("[^a-zA-Z0-9._-]", "");
+                    File outApk = new File(dir, "RentDiary-" + safeVer + ".apk");
+
+                    try (InputStream in = conn.getInputStream(); FileOutputStream out = new FileOutputStream(outApk)) {
+                        byte[] buf = new byte[16384];
+                        long readTotal = 0;
+                        int lastPct = -1;
+                        int n;
+                        while ((n = in.read(buf)) != -1) {
+                            out.write(buf, 0, n);
+                            readTotal += n;
+                            int pct = totalBytes > 0 ? (int) Math.min(99, (readTotal * 100L) / totalBytes) : 50;
+                            if (pct != lastPct) {
+                                lastPct = pct;
+                                emitJs("window.__onUpdateProgress && window.__onUpdateProgress(" + pct + ", 'Downloading update… " + pct + "%')");
+                            }
+                        }
+                    }
+                    conn.disconnect();
+
+                    emitJs("window.__onUpdateProgress && window.__onUpdateProgress(100, 'Opening installer…')");
+                    Uri apkUri = PdfFileProvider.buildUri(outApk.getName());
+                    runOnUiThread(() -> {
+                        Intent installIntent = new Intent(Intent.ACTION_VIEW);
+                        installIntent.setDataAndType(apkUri, "application/vnd.android.package-archive");
+                        installIntent.setClipData(ClipData.newRawUri(outApk.getName(), apkUri));
+                        installIntent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_ACTIVITY_NEW_TASK);
+                        try {
+                            startActivity(installIntent);
+                        } catch (Exception ex) {
+                            Toast.makeText(MainActivity.this, "Could not launch installer: " + ex.getMessage(), Toast.LENGTH_LONG).show();
+                        }
+                    });
+                } catch (Exception e) {
+                    if (conn != null) conn.disconnect();
+                    String msg = (e.getMessage() == null ? "Download failed" : e.getMessage()).replace("'", "");
+                    emitJs("window.__onUpdateProgress && window.__onUpdateProgress(-1, '" + msg + "')");
+                    runOnUiThread(() -> Toast.makeText(MainActivity.this, "Update failed: " + msg, Toast.LENGTH_LONG).show());
+                }
+            }).start();
         }
     }
 }

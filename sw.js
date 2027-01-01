@@ -1,5 +1,5 @@
 // RentDiary — Offline-First Service Worker
-const CACHE_NAME = 'rentdiary-cache-v5';
+const CACHE_NAME = 'rentdiary-cache-v8';
 const APP_ASSETS = [
   './',
   './index.html',
@@ -9,10 +9,17 @@ const APP_ASSETS = [
   './js/storage.js',
   './js/utils.js',
   './js/pdf.js',
+  './js/docs.js',
   './icons/icon.svg',
   './icons/icon-192.png',
   './icons/icon-512.png',
 ];
+
+self.addEventListener('message', (event) => {
+  if (event.data && event.data.type === 'SKIP_WAITING') {
+    self.skipWaiting();
+  }
+});
 
 self.addEventListener('install', (event) => {
   event.waitUntil(

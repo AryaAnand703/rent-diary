@@ -30,6 +30,7 @@ export function createDefaultSettings() {
     includeFooterInWa: true,
     theme: 'light', // 'light' | 'dark' | 'system'
     themeExplicit: false,
+    autoCheckUpdates: true,
   };
 }
 
@@ -176,11 +177,14 @@ class RentStore {
       id: existing?.id || uid('tenant'),
       name: tenantData.name.trim(),
       phone: (tenantData.phone || '').trim(),
+      address: (tenantData.address || '').trim(),
       moveInDate: tenantData.moveInDate || getTodayIso(),
       deposit: Math.max(0, round2(tenantData.deposit)),
       occupants: Math.max(1, parseInt(tenantData.occupants, 10) || 1),
       idProofNote: (tenantData.idProofNote || '').trim(),
       emergencyContact: (tenantData.emergencyContact || '').trim(),
+      aadhaarFront: tenantData.aadhaarFront !== undefined ? tenantData.aadhaarFront : existing?.aadhaarFront || null,
+      aadhaarBack: tenantData.aadhaarBack !== undefined ? tenantData.aadhaarBack : existing?.aadhaarBack || null,
     };
     this.save();
     return room.activeTenant;

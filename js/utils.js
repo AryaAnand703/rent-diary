@@ -429,6 +429,26 @@ export function csvEscape(value) {
   return str;
 }
 
+export function isNewerVersion(latestTag, currentVersion) {
+  const parse = (v) =>
+    String(v || '')
+      .trim()
+      .replace(/^v/i, '')
+      .split('-')[0]
+      .split('.')
+      .map((n) => parseInt(n, 10) || 0);
+  const a = parse(latestTag);
+  const b = parse(currentVersion);
+  const len = Math.max(a.length, b.length, 3);
+  for (let i = 0; i < len; i += 1) {
+    const av = a[i] || 0;
+    const bv = b[i] || 0;
+    if (av > bv) return true;
+    if (av < bv) return false;
+  }
+  return false;
+}
+
 export function triggerDownload(filename, content, mimeType) {
   if (window.AndroidBridge?.saveFile) {
     return Boolean(window.AndroidBridge.saveFile(filename, content, mimeType));

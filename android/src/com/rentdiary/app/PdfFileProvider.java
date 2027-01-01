@@ -10,6 +10,7 @@ import android.provider.OpenableColumns;
 
 import java.io.File;
 import java.io.FileNotFoundException;
+import java.util.Locale;
 
 public class PdfFileProvider extends ContentProvider {
 
@@ -33,6 +34,10 @@ public class PdfFileProvider extends ContentProvider {
         if (segment == null || segment.contains("..") || segment.contains("/") || segment.contains("\\")) {
             throw new FileNotFoundException("Invalid file name");
         }
+        String lower = segment.toLowerCase(Locale.ROOT);
+        if (!lower.endsWith(".pdf") && !lower.endsWith(".apk")) {
+            throw new FileNotFoundException("Unsupported file type");
+        }
         File dir = getSharedDir(getContext());
         File file = new File(dir, segment);
         if (!file.exists() || !file.isFile()) {
@@ -48,6 +53,10 @@ public class PdfFileProvider extends ContentProvider {
 
     @Override
     public String getType(Uri uri) {
+        String seg = uri.getLastPathSegment();
+        if (seg != null && seg.toLowerCase(Locale.ROOT).endsWith(".apk")) {
+            return "application/vnd.android.package-archive";
+        }
         return "application/pdf";
     }
 

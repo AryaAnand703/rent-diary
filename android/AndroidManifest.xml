@@ -1,12 +1,16 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     package="com.rentdiary.app"
-    android:versionCode="1"
-    android:versionName="1.0.0">
+    android:versionCode="3"
+    android:versionName="1.2.0">
 
     <uses-sdk
         android:minSdkVersion="24"
         android:targetSdkVersion="35" />
+
+    <!-- Only used to check GitHub Releases for app updates and download new APK; all user data stays strictly offline on phone -->
+    <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
 
     <!-- Only used on Android 9 and older for saving CSV/JSON backups to Downloads -->
     <uses-permission

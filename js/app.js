@@ -17,10 +17,23 @@ import {
   renderBillInvoiceHtml,
   sanitizePhoneDigits,
   triggerDownload,
+  isNewerVersion,
   setupDialogFallbacks,
   setupUserInvalidAria,
 } from './utils.js';
 import { buildBillPdfPayload, generateBillPdfBlob } from './pdf.js';
+import {
+  prepareDocumentFile,
+  saveDoc,
+  getDoc,
+  deleteDoc,
+  getAllDocs,
+  clearAllDocs,
+  formatBytes,
+} from './docs.js';
+
+const APP_VERSION = '1.2.0';
+const UPDATE_REPO = 'AryaAnand703/rent-diary';
 
 const state = {
   view: 'diary', // 'diary' | 'rooms' | 'reports' | 'settings'
@@ -31,7 +44,12 @@ const state = {
   roomsSearch: '',
   waContext: null, // { type: 'bill' | 'report', billId?, reportMonth?, mode: 'bill' | 'reminder' | 'receipt' }
   pdfBillId: null,
+  tenantDocDraft: { front: null, back: null }, // { meta, dataUrl?, pendingSave?, pendingRemove?, oldId? }
+  viewingDoc: null,
   deferredInstallPrompt: null,
+  updateInfo: null, // { latestTag, apkUrl, releaseUrl, notes, apkSize, swWaiting? }
+  swRegistration: null,
+  isManualUpdateCheck: false,
 };
 
 let toastTimer;
@@ -451,7 +469,9 @@ function renderRooms() {
                   <span>Deposit: <strong>${escapeHtml(formatMoney(t.deposit, c))}</strong></span>
                   <span>People: <strong>${t.occupants || 1}</strong></span>
                   ${t.idProofNote ? `<span>ID: <strong>${escapeHtml(t.idProofNote)}</strong></span>` : ''}
+                  ${t.aadhaarFront || t.aadhaarBack ? `<span class="badge badge-paid">Aadhaar saved</span>` : ''}
                 </div>
+                ${t.address ? `<div class="address-line"><strong>Address:</strong> ${escapeHtml(t.address)}</div>` : ''}
               `
               : room.notes
                 ? `<div class="bill-breakdown"><span>${escapeHtml(room.notes)}</span></div>`
@@ -663,6 +683,9 @@ function renderSettings() {
     ${stats.rooms} Rooms &bull; ${stats.tenants} Active Renters &bull; ${stats.bills} Bills &bull; ${kb} KB used<br>
     Last saved: ${escapeHtml(new Date(stats.updatedAt).toLocaleString())}
   `;
+
+  $('#set-auto-update').checked = s.autoCheckUpdates !== false;
+  refreshUpdateStatusBox();
 }
 
 // ---------- ROOM DIALOG ----------
@@ -682,7 +705,103 @@ function openRoomDialog(roomId = null) {
   openDialog('dialog-room');
 }
 
-// ---------- TENANT DIALOG ----------
+// ---------- TENANT DIALOG & AADHAAR DOCS ----------
+function renderDocSlot(side) {
+  const slot = $(`#slot-aadhaar-${side}`);
+  const preview = $(`#preview-aadhaar-${side}`);
+  const viewBtn = slot.querySelector(`[data-doc-view="${side}"]`);
+  const removeBtn = slot.querySelector(`[data-doc-remove="${side}"]`);
+  const draft = state.tenantDocDraft[side];
+  const hasFile = Boolean(draft && !draft.pendingRemove && (draft.meta || draft.dataUrl));
+
+  slot.classList.toggle('has-file', hasFile);
+  viewBtn.hidden = !hasFile;
+  removeBtn.hidden = !hasFile;
+
+  if (!hasFile) {
+    preview.textContent = 'No file added';
+    return;
+  }
+
+  const meta = draft.meta || {};
+  const isPdf = meta.mimeType === 'application/pdf';
+  if (isPdf) {
+    preview.innerHTML = `<span class="doc-pdf-badge">PDF • ${escapeHtml(meta.name || 'aadhaar.pdf')}</span>`;
+  } else if (draft.dataUrl) {
+    preview.innerHTML = `<img src="${draft.dataUrl}" alt="Aadhaar ${side}" class="doc-thumb">`;
+  } else {
+    preview.innerHTML = `<span>${escapeHtml(meta.name || 'Saved image')}<br><small>${escapeHtml(formatBytes(meta.size || 0))}</small></span>`;
+  }
+}
+
+async function hydrateExistingDocPreview(side, docId) {
+  if (!docId) return;
+  try {
+    const rec = await getDoc(docId);
+    const current = state.tenantDocDraft[side];
+    if (rec && current && current.meta?.id === docId && !current.pendingSave && !current.pendingRemove) {
+      current.dataUrl = rec.dataUrl;
+      renderDocSlot(side);
+    }
+  } catch {
+    // Ignore read error during preview hydrate
+  }
+}
+
+function downloadDataUrl(dataUrl, filename, mimeType) {
+  const base64 = (dataUrl || '').split(',')[1] || '';
+  if (window.AndroidBridge?.saveBinaryFile) {
+    window.AndroidBridge.saveBinaryFile(filename, base64, mimeType || 'application/octet-stream');
+    return;
+  }
+  const a = document.createElement('a');
+  a.href = dataUrl;
+  a.download = filename;
+  document.body.append(a);
+  a.click();
+  a.remove();
+  showToast(`Downloaded ${filename}`);
+}
+
+async function openDocViewer(side) {
+  const draft = state.tenantDocDraft[side];
+  if (!draft || draft.pendingRemove) return;
+  let dataUrl = draft.dataUrl;
+  const meta = draft.meta || {};
+  if (!dataUrl && meta.id) {
+    try {
+      const rec = await getDoc(meta.id);
+      dataUrl = rec?.dataUrl || '';
+    } catch {
+      showToast('Could not load saved document.');
+      return;
+    }
+  }
+  if (!dataUrl) {
+    showToast('Document file not found on this device.');
+    return;
+  }
+  state.viewingDoc = {
+    dataUrl,
+    name: meta.name || `aadhaar-${side}`,
+    mimeType: meta.mimeType || 'image/jpeg',
+    size: meta.size || 0,
+  };
+  $('#dialog-doc-view-title').textContent = `Aadhaar ${side === 'front' ? 'Front' : 'Back'}`;
+  $('#doc-view-meta').textContent = `${state.viewingDoc.name} • ${formatBytes(state.viewingDoc.size)}`;
+  const container = $('#doc-view-content');
+  if (state.viewingDoc.mimeType === 'application/pdf') {
+    if (window.AndroidBridge) {
+      container.innerHTML = `<div class="info-box"><strong>PDF saved offline on your phone:</strong><br>${escapeHtml(state.viewingDoc.name)}<br><br>Tap <strong>Download Copy</strong> below to save and open it in any PDF viewer.</div>`;
+    } else {
+      container.innerHTML = `<iframe class="doc-full-frame" src="${dataUrl}" title="Aadhaar PDF preview"></iframe>`;
+    }
+  } else {
+    container.innerHTML = `<img src="${dataUrl}" alt="Aadhaar ${side} full preview" class="doc-full-img">`;
+  }
+  openDialog('dialog-doc-view');
+}
+
 function openTenantDialog(roomId) {
   const room = store.getRoomById(roomId);
   if (!room) return;
@@ -695,12 +814,22 @@ function openTenantDialog(roomId) {
   `;
   $('#tenant-name').value = t?.name || '';
   $('#tenant-phone').value = t?.phone || '';
+  $('#tenant-address').value = t?.address || '';
   $('#tenant-movein').value = t?.moveInDate || getTodayIso();
   $('#tenant-deposit').value = t?.deposit ?? '';
   $('#tenant-occupants').value = t?.occupants || 1;
   $('#tenant-idproof').value = t?.idProofNote || '';
   $('#tenant-emergency').value = t?.emergencyContact || '';
   $('#btn-move-out-tenant').hidden = !t;
+
+  state.tenantDocDraft = {
+    front: t?.aadhaarFront ? { meta: { ...t.aadhaarFront }, dataUrl: null, oldId: t.aadhaarFront.id } : null,
+    back: t?.aadhaarBack ? { meta: { ...t.aadhaarBack }, dataUrl: null, oldId: t.aadhaarBack.id } : null,
+  };
+  renderDocSlot('front');
+  renderDocSlot('back');
+  if (t?.aadhaarFront?.id) hydrateExistingDocPreview('front', t.aadhaarFront.id);
+  if (t?.aadhaarBack?.id) hydrateExistingDocPreview('back', t.aadhaarBack.id);
 
   const histWrap = $('#tenant-history-wrap');
   const histList = $('#tenant-history-list');
@@ -709,9 +838,12 @@ function openTenantDialog(roomId) {
     histList.innerHTML = room.tenantHistory
       .map(
         (h) => `
-          <div class="history-item">
-            <span><strong>${escapeHtml(h.name)}</strong>${h.phone ? ` (${escapeHtml(h.phone)})` : ''}</span>
-            <span class="hint">${escapeHtml(formatDate(h.moveInDate))} → ${escapeHtml(formatDate(h.moveOutDate))}</span>
+          <div class="history-item" style="flex-direction:column; gap:0.2rem;">
+            <div style="display:flex; justify-content:space-between; gap:0.5rem;">
+              <span><strong>${escapeHtml(h.name)}</strong>${h.phone ? ` (${escapeHtml(h.phone)})` : ''}</span>
+              <span class="hint">${escapeHtml(formatDate(h.moveInDate))} → ${escapeHtml(formatDate(h.moveOutDate))}</span>
+            </div>
+            ${h.address ? `<div class="hint">${escapeHtml(h.address)}</div>` : ''}
           </div>
         `
       )
@@ -904,7 +1036,10 @@ function refreshWaDialog() {
 
   updateWaSendHref();
   $('#btn-wa-native-share').hidden = !(window.AndroidBridge?.shareText || navigator.share);
-  $('#btn-wa-send-pdf').hidden = ctx.type !== 'bill';
+  const isBill = ctx.type === 'bill';
+  $('#btn-wa-send-pdf').hidden = !isBill;
+  $('#btn-wa-send').className = isBill ? 'btn btn-soft' : 'btn btn-whatsapp';
+  $('#btn-wa-send').textContent = isBill ? 'Send Text' : 'Send on WhatsApp';
 }
 
 function updateWaSendHref() {
@@ -978,7 +1113,7 @@ async function sendBillPdfOnWhatsApp(billId, modeOverride = null, phoneOverride 
   const calc = computeBillNumbers(bill);
   const mode = modeOverride || (calc.balance === 0 ? 'receipt' : 'bill');
   const caption = captionOverride ?? buildBillMessage({ bill, room, settings, mode });
-  const rawPhone = phoneOverride ?? (bill.tenantPhoneSnapshot || room?.activeTenant?.phone || '');
+  const rawPhone = phoneOverride ?? (room?.activeTenant?.phone || bill.tenantPhoneSnapshot || '');
   const digits = sanitizePhoneDigits(rawPhone, settings.countryCode || '91');
 
   // 1. Native Android APK: real vector PDF attached directly into WhatsApp!
@@ -1124,6 +1259,12 @@ function bindEvents() {
         okLabel: 'Delete Room',
       });
       if (ok) {
+        if (room.activeTenant?.aadhaarFront?.id) deleteDoc(room.activeTenant.aadhaarFront.id).catch(() => {});
+        if (room.activeTenant?.aadhaarBack?.id) deleteDoc(room.activeTenant.aadhaarBack.id).catch(() => {});
+        for (const h of room.tenantHistory || []) {
+          if (h.aadhaarFront?.id) deleteDoc(h.aadhaarFront.id).catch(() => {});
+          if (h.aadhaarBack?.id) deleteDoc(h.aadhaarBack.id).catch(() => {});
+        }
         store.deleteRoom(room.id);
         showToast(`Room ${room.number} deleted.`);
         renderCurrentView();
@@ -1163,21 +1304,113 @@ function bindEvents() {
     renderCurrentView();
   });
 
+  // Aadhaar upload/view/remove controls inside tenant dialog
+  for (const side of ['front', 'back']) {
+    const input = $(`#input-aadhaar-${side}`);
+    input.addEventListener('change', async (e) => {
+      const file = e.target.files?.[0];
+      e.target.value = '';
+      if (!file) return;
+      try {
+        const prepared = await prepareDocumentFile(file);
+        const oldId = state.tenantDocDraft[side]?.oldId || state.tenantDocDraft[side]?.meta?.id || null;
+        const newId = `doc_${Date.now().toString(36)}_${side}_${Math.random().toString(36).slice(2, 6)}`;
+        state.tenantDocDraft[side] = {
+          meta: {
+            id: newId,
+            name: prepared.name,
+            mimeType: prepared.mimeType,
+            size: prepared.size,
+            updatedAt: new Date().toISOString(),
+          },
+          dataUrl: prepared.dataUrl,
+          pendingSave: true,
+          pendingRemove: false,
+          oldId,
+        };
+        renderDocSlot(side);
+        showToast(`Aadhaar ${side} ready (${formatBytes(prepared.size)}). Tap Save Renter!`);
+      } catch (err) {
+        showToast(err.message || 'Could not attach Aadhaar file.');
+      }
+    });
+  }
+
+  $('#dialog-tenant').addEventListener('click', (e) => {
+    const uploadBtn = e.target.closest('[data-doc-upload]');
+    if (uploadBtn) {
+      $(`#input-aadhaar-${uploadBtn.dataset.docUpload}`).click();
+      return;
+    }
+    const viewBtn = e.target.closest('[data-doc-view]');
+    if (viewBtn) {
+      openDocViewer(viewBtn.dataset.docView);
+      return;
+    }
+    const removeBtn = e.target.closest('[data-doc-remove]');
+    if (removeBtn) {
+      const side = removeBtn.dataset.docRemove;
+      const cur = state.tenantDocDraft[side];
+      const oldId = cur?.oldId || (!cur?.pendingSave ? cur?.meta?.id : null);
+      state.tenantDocDraft[side] = oldId ? { meta: null, dataUrl: null, pendingRemove: true, oldId } : null;
+      renderDocSlot(side);
+    }
+  });
+
+  $('#btn-doc-view-download').addEventListener('click', () => {
+    if (!state.viewingDoc) return;
+    downloadDataUrl(state.viewingDoc.dataUrl, state.viewingDoc.name, state.viewingDoc.mimeType);
+  });
+
   // Tenant form submit & move out
-  $('#form-tenant').addEventListener('submit', (e) => {
+  $('#form-tenant').addEventListener('submit', async (e) => {
     e.preventDefault();
     const roomId = $('#tenant-room-id').value;
+    const finalDocs = {};
+    try {
+      for (const side of ['front', 'back']) {
+        const draft = state.tenantDocDraft[side];
+        if (!draft) {
+          finalDocs[side] = null;
+        } else if (draft.pendingRemove) {
+          if (draft.oldId) await deleteDoc(draft.oldId).catch(() => {});
+          finalDocs[side] = null;
+        } else if (draft.pendingSave) {
+          await saveDoc({
+            id: draft.meta.id,
+            name: draft.meta.name,
+            mimeType: draft.meta.mimeType,
+            size: draft.meta.size,
+            dataUrl: draft.dataUrl,
+            updatedAt: draft.meta.updatedAt,
+          });
+          if (draft.oldId && draft.oldId !== draft.meta.id) {
+            await deleteDoc(draft.oldId).catch(() => {});
+          }
+          finalDocs[side] = draft.meta;
+        } else {
+          finalDocs[side] = draft.meta;
+        }
+      }
+    } catch (err) {
+      showToast(err.message || 'Could not save Aadhaar document on phone.');
+      return;
+    }
+
     store.saveTenant(roomId, {
       name: $('#tenant-name').value,
       phone: $('#tenant-phone').value,
+      address: $('#tenant-address').value,
       moveInDate: $('#tenant-movein').value,
       deposit: $('#tenant-deposit').value,
       occupants: $('#tenant-occupants').value,
       idProofNote: $('#tenant-idproof').value,
       emergencyContact: $('#tenant-emergency').value,
+      aadhaarFront: finalDocs.front,
+      aadhaarBack: finalDocs.back,
     });
     closeDialog('dialog-tenant');
-    showToast('Renter details saved.');
+    showToast('Renter details & documents saved on phone.');
     renderCurrentView();
   });
 
@@ -1269,7 +1502,7 @@ function bindEvents() {
     $('#pay-amount').value = 0;
   });
 
-  const savePaymentFromForm = (openReceipt = false) => {
+  const savePaymentFromForm = (after = 'none') => {
     const form = $('#form-payment');
     if (!form.reportValidity()) return;
     const billId = $('#pay-bill-id').value;
@@ -1282,14 +1515,16 @@ function bindEvents() {
     closeDialog('dialog-payment');
     showToast('Payment saved!');
     renderCurrentView();
-    if (openReceipt) openWhatsAppForBill(billId, 'receipt');
+    if (after === 'wa') openWhatsAppForBill(billId, 'receipt');
+    else if (after === 'pdf') openBillPdfDialog(billId);
   };
 
   $('#form-payment').addEventListener('submit', (e) => {
     e.preventDefault();
-    savePaymentFromForm(false);
+    savePaymentFromForm('none');
   });
-  $('#btn-pay-save-wa').addEventListener('click', () => savePaymentFromForm(true));
+  $('#btn-pay-save-wa').addEventListener('click', () => savePaymentFromForm('wa'));
+  $('#btn-pay-save-pdf').addEventListener('click', () => savePaymentFromForm('pdf'));
 
   // WhatsApp preview dialog
   $('#wa-template-tabs').addEventListener('click', (e) => {
@@ -1373,10 +1608,18 @@ function bindEvents() {
   });
 
   // Backup export / import / sample / clear
-  $('#btn-export-backup').addEventListener('click', () => {
-    const json = store.exportBackupJson();
+  $('#btn-export-backup').addEventListener('click', async () => {
+    let docs = [];
+    try {
+      docs = await getAllDocs();
+    } catch {
+      docs = [];
+    }
+    const baseObj = JSON.parse(store.exportBackupJson());
+    baseObj.documents = docs;
+    const json = JSON.stringify(baseObj, null, 2);
     triggerDownload(`rentdiary-backup-${getTodayIso()}.json`, json, 'application/json');
-    showToast('Backup file saved to downloads!');
+    showToast(docs.length ? `Backup saved (with ${docs.length} Aadhaar file${docs.length > 1 ? 's' : ''})!` : 'Backup file saved to downloads!');
   });
   $('#btn-import-backup').addEventListener('click', () => {
     $('#import-file-input').click();
@@ -1387,6 +1630,7 @@ function bindEvents() {
     if (!file) return;
     try {
       const text = await file.text();
+      const parsed = JSON.parse(text);
       const ok = await confirmAction({
         title: 'Restore this backup?',
         message: 'Your current phone data will be replaced with the data from this backup file.',
@@ -1395,6 +1639,16 @@ function bindEvents() {
       });
       if (!ok) return;
       const stats = store.importBackupJson(text);
+      if (Array.isArray(parsed?.documents) && parsed.documents.length > 0) {
+        try {
+          await clearAllDocs();
+          for (const d of parsed.documents) {
+            if (d?.id && d?.dataUrl) await saveDoc(d);
+          }
+        } catch {
+          showToast('Restored rooms, but some Aadhaar files could not be saved.');
+        }
+      }
       applyTheme(store.getSettings().theme);
       showToast(`Restored ${stats.rooms} rooms & ${stats.bills} bills!`);
       renderCurrentView();
@@ -1424,6 +1678,7 @@ function bindEvents() {
     });
     if (ok) {
       store.clearAll();
+      await clearAllDocs().catch(() => {});
       showToast('All data cleared.');
       renderCurrentView();
     }
@@ -1457,6 +1712,195 @@ function bindEvents() {
     $('#install-banner').hidden = true;
     showToast('RentDiary added to your home screen!');
   });
+
+  // Auto-update UI events
+  $('#set-auto-update').addEventListener('change', (e) => {
+    store.updateSettings({ autoCheckUpdates: e.target.checked });
+    showToast(e.target.checked ? 'Auto-update checks enabled.' : 'Auto-update checks paused.');
+  });
+  $('#btn-check-updates').addEventListener('click', () => checkForAppUpdates(true));
+  $('#btn-update-now').addEventListener('click', () => startAppUpdate());
+  $('#btn-settings-install-update').addEventListener('click', () => startAppUpdate());
+  $('#btn-dismiss-update').addEventListener('click', () => {
+    $('#update-banner').hidden = true;
+  });
+}
+
+// ---------- AUTO-UPDATE SYSTEM (ANDROID APK & PWA) ----------
+function getInstalledVersion() {
+  try {
+    if (window.AndroidBridge?.getAppVersion) {
+      return window.AndroidBridge.getAppVersion() || APP_VERSION;
+    }
+  } catch {
+    // Fallback below
+  }
+  return APP_VERSION;
+}
+
+function refreshUpdateStatusBox(overrideText = null) {
+  const box = $('#update-status-box');
+  const installBtn = $('#btn-settings-install-update');
+  if (!box || !installBtn) return;
+  const ver = getInstalledVersion();
+  if (overrideText) {
+    box.innerHTML = overrideText;
+    installBtn.hidden = !state.updateInfo;
+    return;
+  }
+  if (state.updateInfo?.swWaiting) {
+    box.innerHTML = `Current version: <strong>v${escapeHtml(ver)}</strong><br><strong style="color:var(--ok);">A fresh web update is ready to apply!</strong>`;
+    installBtn.textContent = 'Reload to Update';
+    installBtn.hidden = false;
+  } else if (state.updateInfo?.latestTag) {
+    const sizeText = state.updateInfo.apkSize ? ` (${formatBytes(state.updateInfo.apkSize)})` : '';
+    box.innerHTML = `Current version: <strong>v${escapeHtml(ver)}</strong><br><strong style="color:var(--ok);">New update available: ${escapeHtml(state.updateInfo.latestTag)}${sizeText}</strong>`;
+    installBtn.textContent = 'Install Update';
+    installBtn.hidden = false;
+  } else {
+    box.innerHTML = `Current version: <strong>v${escapeHtml(ver)}</strong>`;
+    installBtn.hidden = true;
+  }
+}
+
+function showUpdateBanner(title, subtitle, showProgress = false) {
+  $('#update-banner-title').textContent = title;
+  $('#update-banner-sub').textContent = subtitle;
+  $('#update-progress-wrap').hidden = !showProgress;
+  $('#update-banner').hidden = false;
+}
+
+function handleUpdateCheckResult(res) {
+  const manual = state.isManualUpdateCheck;
+  state.isManualUpdateCheck = false;
+  const checkBtn = $('#btn-check-updates');
+  if (checkBtn) {
+    checkBtn.disabled = false;
+    checkBtn.textContent = 'Check for Updates';
+  }
+
+  if (!res || !res.ok) {
+    refreshUpdateStatusBox(
+      `Current version: <strong>v${escapeHtml(getInstalledVersion())}</strong><br><span class="hint">Could not check right now (offline or GitHub unreachable).</span>`
+    );
+    if (manual) showToast('Could not check for updates — check internet.');
+    return;
+  }
+
+  const current = res.currentVersion || getInstalledVersion();
+  const latest = res.latestTag || '';
+  if (latest && isNewerVersion(latest, current)) {
+    state.updateInfo = {
+      latestTag: latest,
+      apkUrl: res.apkUrl || '',
+      releaseUrl: res.releaseUrl || '',
+      notes: res.notes || '',
+      apkSize: res.apkSize || 0,
+      swWaiting: false,
+    };
+    const shortNote = res.apkSize ? `Size: ${formatBytes(res.apkSize)}. ` : '';
+    showUpdateBanner(
+      `Update available: ${latest}`,
+      `${shortNote}Tap Update Now to install safely — your offline data stays intact.`
+    );
+    refreshUpdateStatusBox();
+    if (manual) showToast(`Update ${latest} is available!`);
+  } else {
+    if (!state.updateInfo?.swWaiting) state.updateInfo = null;
+    refreshUpdateStatusBox(
+      `Current version: <strong>v${escapeHtml(current)}</strong><br><span style="color:var(--ok); font-weight:600;">You are up to date!</span>`
+    );
+    if (manual) showToast(`Already on the latest version (v${current}).`);
+  }
+}
+
+window.__onUpdateCheckResult = handleUpdateCheckResult;
+
+window.__onUpdateProgress = (pct, msg) => {
+  const btn = $('#btn-update-now');
+  const setBtn = $('#btn-settings-install-update');
+  if (pct < 0) {
+    showUpdateBanner('Update paused', msg || 'Could not download update.', false);
+    if (btn) btn.disabled = false;
+    if (setBtn) setBtn.disabled = false;
+    return;
+  }
+  showUpdateBanner(`Downloading ${state.updateInfo?.latestTag || 'update'}…`, msg || `${pct}%`, true);
+  $('#update-progress-bar').style.width = `${Math.max(2, Math.min(100, pct))}%`;
+  if (btn) btn.disabled = pct < 100;
+  if (setBtn) setBtn.disabled = pct < 100;
+};
+
+async function checkForAppUpdates(manual = false) {
+  state.isManualUpdateCheck = manual;
+  const checkBtn = $('#btn-check-updates');
+  if (manual && checkBtn) {
+    checkBtn.disabled = true;
+    checkBtn.textContent = 'Checking…';
+    refreshUpdateStatusBox(`Current version: <strong>v${escapeHtml(getInstalledVersion())}</strong><br><span class="hint">Checking GitHub Releases…</span>`);
+  }
+
+  // Trigger Service Worker check in browser/PWA mode
+  if (state.swRegistration) {
+    state.swRegistration.update().catch(() => {});
+  }
+
+  // Native Android APK update check
+  if (window.AndroidBridge?.checkForUpdate) {
+    window.AndroidBridge.checkForUpdate(UPDATE_REPO);
+    return;
+  }
+
+  // Browser / PWA update check via GitHub Releases API (CORS enabled)
+  try {
+    const resp = await fetch(`https://api.github.com/repos/${UPDATE_REPO}/releases/latest`, {
+      headers: { Accept: 'application/vnd.github+json' },
+      cache: 'no-store',
+    });
+    if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+    const release = await resp.json();
+    const apkAsset = (release.assets || []).find((a) => String(a.name || '').toLowerCase().endsWith('.apk'));
+    handleUpdateCheckResult({
+      ok: true,
+      currentVersion: getInstalledVersion(),
+      latestTag: release.tag_name || '',
+      notes: release.body || '',
+      releaseUrl: release.html_url || '',
+      apkUrl: apkAsset?.browser_download_url || '',
+      apkSize: apkAsset?.size || 0,
+    });
+  } catch (err) {
+    handleUpdateCheckResult({ ok: false, error: err?.message || 'Offline' });
+  }
+}
+
+function startAppUpdate() {
+  const info = state.updateInfo;
+  if (!info) return;
+
+  // PWA waiting Service Worker update
+  if (info.swWaiting && state.swRegistration?.waiting) {
+    state.swRegistration.waiting.postMessage({ type: 'SKIP_WAITING' });
+    showToast('Applying update…');
+    return;
+  }
+
+  // Android APK in-app download + installer
+  if (window.AndroidBridge?.downloadAndInstallUpdate && info.apkUrl) {
+    showUpdateBanner(`Downloading ${info.latestTag}…`, 'Preparing update…', true);
+    $('#update-progress-bar').style.width = '2%';
+    $('#btn-update-now').disabled = true;
+    $('#btn-settings-install-update').disabled = true;
+    window.AndroidBridge.downloadAndInstallUpdate(info.apkUrl, info.latestTag);
+    return;
+  }
+
+  // Browser fallback: open GitHub release page / APK download
+  const target = info.apkUrl || info.releaseUrl;
+  if (target) {
+    if (window.AndroidBridge?.openExternal) window.AndroidBridge.openExternal(target);
+    else window.open(target, '_blank', 'noopener,noreferrer');
+  }
 }
 
 // ---------- SERVICE WORKER & PERSISTENT STORAGE ----------
@@ -1465,9 +1909,36 @@ function registerPwa() {
     return;
   }
   if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost' || location.hostname === '127.0.0.1')) {
-    navigator.serviceWorker.register('./sw.js').catch((err) => {
-      console.warn('Service worker registration skipped:', err);
+    let refreshing = false;
+    navigator.serviceWorker.addEventListener('controllerchange', () => {
+      if (refreshing) return;
+      refreshing = true;
+      location.reload();
     });
+
+    navigator.serviceWorker
+      .register('./sw.js')
+      .then((reg) => {
+        state.swRegistration = reg;
+        const promptSwUpdate = () => {
+          if (reg.waiting && navigator.serviceWorker.controller) {
+            state.updateInfo = { ...(state.updateInfo || {}), swWaiting: true, latestTag: state.updateInfo?.latestTag || 'New' };
+            showUpdateBanner('New version ready!', 'Tap Update Now to reload with the latest features.');
+            refreshUpdateStatusBox();
+          }
+        };
+        promptSwUpdate();
+        reg.addEventListener('updatefound', () => {
+          const worker = reg.installing;
+          if (!worker) return;
+          worker.addEventListener('statechange', () => {
+            if (worker.state === 'installed') promptSwUpdate();
+          });
+        });
+      })
+      .catch((err) => {
+        console.warn('Service worker registration skipped:', err);
+      });
   }
   navigator.storage?.persist?.().catch(() => {});
 }
@@ -1494,6 +1965,9 @@ function init() {
   bindEvents();
   renderCurrentView();
   registerPwa();
+  if (store.getSettings().autoCheckUpdates !== false) {
+    setTimeout(() => checkForAppUpdates(false), 1500);
+  }
 }
 
 init();

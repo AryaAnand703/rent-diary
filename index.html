@@ -38,6 +38,20 @@
   </header>
 
   <main class="app-main">
+    <div class="install-banner update-banner" id="update-banner" hidden>
+      <div class="install-banner-text" style="flex:1 1 200px;">
+        <strong id="update-banner-title">Update available!</strong><br>
+        <span id="update-banner-sub">A newer version of RentDiary is ready. Your offline data stays safe.</span>
+        <div class="update-progress-wrap" id="update-progress-wrap" hidden>
+          <div class="update-progress-bar" id="update-progress-bar" style="width:0%"></div>
+        </div>
+      </div>
+      <div class="action-row">
+        <button type="button" class="btn btn-primary btn-sm" id="btn-update-now">Update Now</button>
+        <button type="button" class="btn btn-ghost btn-sm" id="btn-dismiss-update">Later</button>
+      </div>
+    </div>
+
     <div class="install-banner" id="install-banner" hidden>
       <div class="install-banner-text">
         <strong>Install RentDiary on your phone</strong><br>
@@ -256,6 +270,20 @@
       </div>
 
       <div class="card">
+        <h2 class="section-title">App Updates</h2>
+        <p class="hint" style="margin:0.25rem 0 0.65rem;">Automatically checks GitHub Releases for new versions when online. Your rent data &amp; Aadhaar files stay strictly offline on your phone.</p>
+        <div class="info-box" id="update-status-box">Current version: <strong>v1.2.0</strong></div>
+        <label class="switch-label" style="margin-top:0.45rem;">
+          <span>Auto-check for updates on open</span>
+          <input type="checkbox" id="set-auto-update">
+        </label>
+        <div class="action-row" style="margin-top:0.55rem;">
+          <button type="button" class="btn btn-soft btn-grow" id="btn-check-updates">Check for Updates</button>
+          <button type="button" class="btn btn-primary btn-grow" id="btn-settings-install-update" hidden>Install Update</button>
+        </div>
+      </div>
+
+      <div class="card">
         <h2 class="section-title">How to Use on Your Phone</h2>
         <div class="info-box" style="margin-top:0.65rem; display:flex; flex-direction:column; gap:0.45rem;">
           <div><strong>Android (Chrome):</strong> Tap the menu (⋮) &rarr; <strong>Add to Home screen</strong> / <strong>Install app</strong>. It opens like a real app and works offline without internet.</div>
@@ -390,9 +418,39 @@
         </div>
       </div>
       <div class="field">
-        <label for="tenant-idproof">ID Proof Note (optional)</label>
-        <span class="hint">Store only a note (e.g. Aadhaar ending 4821)</span>
+        <label for="tenant-address">Permanent Address</label>
+        <textarea id="tenant-address" rows="2" placeholder="House no., street, village/city, state, PIN" style="min-height:68px;"></textarea>
+      </div>
+      <div class="field">
+        <label for="tenant-idproof">Aadhaar / ID Note (optional)</label>
+        <span class="hint">e.g. Aadhaar ending 4821</span>
         <input type="text" id="tenant-idproof" placeholder="e.g. Aadhaar ending 4821">
+      </div>
+      <div class="field">
+        <label>Aadhaar Card Upload (Saved Offline on Phone)</label>
+        <span class="hint">Upload JPG, PNG, or PDF. Photos are auto-compressed and stored privately on this device only.</span>
+        <div class="doc-upload-grid">
+          <div class="doc-slot" id="slot-aadhaar-front">
+            <div class="doc-slot-title">Aadhaar Front</div>
+            <div class="doc-slot-preview" id="preview-aadhaar-front">No file added</div>
+            <div class="doc-slot-actions">
+              <button type="button" class="btn btn-soft btn-sm" data-doc-upload="front">Upload</button>
+              <button type="button" class="btn btn-sm" data-doc-view="front" hidden>View</button>
+              <button type="button" class="btn btn-danger btn-sm" data-doc-remove="front" hidden>Remove</button>
+            </div>
+            <input type="file" id="input-aadhaar-front" accept="image/*,application/pdf" hidden>
+          </div>
+          <div class="doc-slot" id="slot-aadhaar-back">
+            <div class="doc-slot-title">Aadhaar Back (opt.)</div>
+            <div class="doc-slot-preview" id="preview-aadhaar-back">No file added</div>
+            <div class="doc-slot-actions">
+              <button type="button" class="btn btn-soft btn-sm" data-doc-upload="back">Upload</button>
+              <button type="button" class="btn btn-sm" data-doc-view="back" hidden>View</button>
+              <button type="button" class="btn btn-danger btn-sm" data-doc-remove="back" hidden>Remove</button>
+            </div>
+            <input type="file" id="input-aadhaar-back" accept="image/*,application/pdf" hidden>
+          </div>
+        </div>
       </div>
       <div class="field">
         <label for="tenant-emergency">Emergency Contact (optional)</label>
@@ -568,6 +626,7 @@
         <input type="text" id="pay-notes" placeholder="e.g. Received via GPay">
       </div>
       <div class="dialog-footer" style="margin:0 -1rem -1rem;">
+        <button type="button" class="btn btn-soft" id="btn-pay-save-pdf">Save &amp; PDF</button>
         <button type="button" class="btn btn-whatsapp" id="btn-pay-save-wa">Save &amp; Receipt</button>
         <button type="submit" class="btn btn-primary">Save Payment</button>
       </div>
@@ -600,11 +659,13 @@
       <div class="dialog-footer" style="margin:0 -1rem -1rem;">
         <button type="button" class="btn" id="btn-wa-copy">Copy</button>
         <button type="button" class="btn btn-soft" id="btn-wa-native-share" hidden>Share…</button>
-        <button type="button" class="btn btn-soft" id="btn-wa-send-pdf" hidden>Send PDF</button>
-        <a class="btn btn-whatsapp" id="btn-wa-send" href="https://wa.me/" target="_blank" rel="noopener noreferrer">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8v.5z"/></svg>
+        <a class="btn btn-soft" id="btn-wa-send" href="https://wa.me/" target="_blank" rel="noopener noreferrer">
           Send Text
         </a>
+        <button type="button" class="btn btn-whatsapp" id="btn-wa-send-pdf" hidden>
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8v.5z"/></svg>
+          Send PDF on WhatsApp
+        </button>
       </div>
     </div>
   </dialog>
@@ -648,6 +709,24 @@
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8v.5z"/></svg>
         Send PDF on WhatsApp
       </button>
+    </div>
+  </dialog>
+
+  <!-- DIALOG: VIEW SAVED AADHAAR DOCUMENT -->
+  <dialog id="dialog-doc-view" closedby="any" aria-labelledby="dialog-doc-view-title" class="dialog-wide">
+    <div class="dialog-header">
+      <h1 id="dialog-doc-view-title">Aadhaar Document</h1>
+      <button type="button" class="btn-icon btn-ghost" data-close-dialog="dialog-doc-view" aria-label="Close">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg>
+      </button>
+    </div>
+    <div class="dialog-body" style="align-items:center; text-align:center;">
+      <div id="doc-view-content" style="width:100%;"></div>
+      <div class="hint" id="doc-view-meta"></div>
+    </div>
+    <div class="dialog-footer">
+      <button type="button" class="btn" data-close-dialog="dialog-doc-view">Close</button>
+      <button type="button" class="btn btn-primary" id="btn-doc-view-download">Download Copy</button>
     </div>
   </dialog>
 
