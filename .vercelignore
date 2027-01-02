@@ -1,0 +1,7 @@
+laravel/
+android/
+supabase/
+*.apk
+*.idsig
+*.keystore
+README.md
