@@ -329,6 +329,24 @@
       </div>
 
       <div class="card">
+        <div class="section-header" style="margin-bottom:0.55rem;">
+          <div>
+            <h2 class="section-title">Online Cloud Sync (Supabase)</h2>
+            <div class="hint">Saves rooms, renters, bills &amp; Aadhaar files privately online</div>
+          </div>
+          <span class="badge badge-vacant" id="cloud-status-badge">Offline Only</span>
+        </div>
+        <div class="info-box" id="cloud-sync-box">Sign in with your Gmail cloud account to sync automatically across phones.</div>
+        <div class="action-row" style="margin-top:0.65rem;">
+          <button type="button" class="btn btn-primary btn-grow" id="btn-cloud-sync-now">Sync Now</button>
+          <button type="button" class="btn btn-soft btn-grow" id="btn-cloud-pull">Restore from Cloud</button>
+        </div>
+        <div class="action-row" style="margin-top:0.45rem;">
+          <button type="button" class="btn btn-sm btn-grow" id="btn-cloud-connect">Connect / Switch Cloud Account</button>
+        </div>
+      </div>
+
+      <div class="card">
         <div class="section-header" style="margin-bottom:0.65rem;">
           <div>
             <h2 class="section-title">All Renter Contacts</h2>
@@ -375,7 +393,7 @@
       <div class="card">
         <h2 class="section-title">App Updates</h2>
         <p class="hint" style="margin:0.25rem 0 0.65rem;">Automatically checks GitHub Releases for new versions when online. Your rent data &amp; Aadhaar files stay strictly offline on your phone.</p>
-        <div class="info-box" id="update-status-box">Current version: <strong>v1.3.1</strong></div>
+        <div class="info-box" id="update-status-box">Current version: <strong>v1.4.0</strong></div>
         <label class="switch-label" style="margin-top:0.45rem;">
           <span>Auto-check for updates on open</span>
           <input type="checkbox" id="set-auto-update">

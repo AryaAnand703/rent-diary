@@ -89,6 +89,12 @@ function normalizeState(raw) {
 class RentStore {
   constructor() {
     this.state = this.load();
+    this.listeners = new Set();
+  }
+
+  onChange(fn) {
+    this.listeners.add(fn);
+    return () => this.listeners.delete(fn);
   }
 
   load() {
@@ -101,15 +107,31 @@ class RentStore {
     }
   }
 
-  save() {
+  save({ silent = false } = {}) {
     this.state.updatedAt = new Date().toISOString();
     try {
       localStorage.setItem(STORAGE_KEY, JSON.stringify(this.state));
+      if (!silent) {
+        for (const fn of this.listeners) {
+          try {
+            fn(this.state);
+          } catch {
+            // Keep save reliable even if a listener fails
+          }
+        }
+      }
       return true;
     } catch (err) {
       console.error('Failed to save to localStorage:', err);
       throw new Error('Phone storage is full or unavailable. Please export a backup first.');
     }
+  }
+
+  replaceStateFromCloud(cloudState, cloudUpdatedAt = null) {
+    this.state = normalizeState(cloudState);
+    if (cloudUpdatedAt) this.state.updatedAt = cloudUpdatedAt;
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(this.state));
+    return this.getStorageStats();
   }
 
   getSettings() {

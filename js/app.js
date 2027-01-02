@@ -45,8 +45,22 @@ import {
   resetPasswordWithPin,
   logoutAccount,
 } from './auth.js';
+import {
+  getCloudSession,
+  getCloudMeta,
+  setCloudMeta,
+  isCloudSignedIn,
+  cloudSignUp,
+  cloudSignIn,
+  cloudSignOut,
+  pushDiaryToCloud,
+  pullDiaryFromCloud,
+  uploadDocToCloud,
+  downloadDocFromCloud,
+  deleteDocFromCloud,
+} from './cloud.js';
 
-const APP_VERSION = '1.3.1';
+const APP_VERSION = '1.4.0';
 const UPDATE_REPO = 'AryaAnand703/rent-diary';
 
 const state = {
@@ -1064,6 +1078,7 @@ function renderSettings() {
 
   $('#set-auto-email').checked = s.autoEmailReport !== false;
   refreshEmailReportStatusBox();
+  refreshCloudSyncBox();
   $('#set-auto-update').checked = s.autoCheckUpdates !== false;
   refreshUpdateStatusBox();
 }
@@ -1117,8 +1132,12 @@ function renderDocSlot(side) {
 async function hydrateExistingDocPreview(side, docId) {
   if (!docId) return;
   try {
-    const rec = await getDoc(docId);
+    let rec = await getDoc(docId);
     const current = state.tenantDocDraft[side];
+    if (!rec && isCloudSignedIn() && current?.meta && navigator.onLine) {
+      rec = await downloadDocFromCloud(current.meta).catch(() => null);
+      if (rec) await saveDoc(rec).catch(() => {});
+    }
     if (rec && current && current.meta?.id === docId && !current.pendingSave && !current.pendingRemove) {
       current.dataUrl = rec.dataUrl;
       renderDocSlot(side);
@@ -1870,19 +1889,27 @@ function bindEvents() {
         if (!draft) {
           finalDocs[side] = null;
         } else if (draft.pendingRemove) {
-          if (draft.oldId) await deleteDoc(draft.oldId).catch(() => {});
+          if (draft.oldId) {
+            await deleteDoc(draft.oldId).catch(() => {});
+            deleteDocFromCloud(draft.oldId).catch(() => {});
+          }
           finalDocs[side] = null;
         } else if (draft.pendingSave) {
-          await saveDoc({
+          const docRecord = {
             id: draft.meta.id,
             name: draft.meta.name,
             mimeType: draft.meta.mimeType,
             size: draft.meta.size,
             dataUrl: draft.dataUrl,
             updatedAt: draft.meta.updatedAt,
-          });
+          };
+          await saveDoc(docRecord);
+          if (isCloudSignedIn() && navigator.onLine) {
+            uploadDocToCloud(docRecord).catch(() => {});
+          }
           if (draft.oldId && draft.oldId !== draft.meta.id) {
             await deleteDoc(draft.oldId).catch(() => {});
+            deleteDocFromCloud(draft.oldId).catch(() => {});
           }
           finalDocs[side] = draft.meta;
         } else {
@@ -2091,14 +2118,36 @@ function bindEvents() {
   $('#btn-logout').addEventListener('click', async () => {
     const ok = await confirmAction({
       title: 'Log out of RentDiary?',
-      message: 'Your saved rooms, renters, bills, and Aadhaar files will remain safely on this device.',
+      message: 'Your saved rooms, renters, bills, and Aadhaar files will remain safely on this device and in your online cloud account.',
       okLabel: 'Log Out',
       danger: false,
     });
     if (!ok) return;
+    await cloudSignOut().catch(() => {});
     logoutAccount();
     showAuthScreen('login');
     showToast('Logged out successfully.');
+  });
+
+  // Supabase Cloud Sync actions
+  $('#btn-cloud-sync-now').addEventListener('click', () => syncWithCloud({ manual: true }));
+  $('#btn-cloud-pull').addEventListener('click', async () => {
+    if (!isCloudSignedIn()) {
+      showAuthScreen('login');
+      showToast('Sign in with your Gmail cloud account first.');
+      return;
+    }
+    const ok = await confirmAction({
+      title: 'Restore data from Supabase Cloud?',
+      message: 'This will replace local data on this phone with your latest online backup (including Aadhaar files).',
+      okLabel: 'Restore',
+      danger: false,
+    });
+    if (!ok) return;
+    await pullFromCloudAndApply(true);
+  });
+  $('#btn-cloud-connect').addEventListener('click', () => {
+    showAuthScreen('login');
   });
   $('#btn-settings-open-renters').addEventListener('click', () => switchView('renters'));
   $('#form-owner').addEventListener('submit', (e) => {
@@ -2546,48 +2595,118 @@ function bindAuthEvents() {
   $('#form-login').addEventListener('submit', async (e) => {
     e.preventDefault();
     setAuthError('');
+    const email = $('#login-email').value.trim().toLowerCase();
+    const password = $('#login-password').value;
+    const remember = $('#login-remember').checked;
+
+    // 1. Try real Supabase Cloud login when online
+    if (navigator.onLine) {
+      try {
+        const session = await cloudSignIn({ email, password });
+        const name = session.user?.user_metadata?.name || store.getSettings().ownerName || email.split('@')[0];
+        const propertyName = session.user?.user_metadata?.property_name || store.getSettings().propertyName || '';
+        // Mirror local session so offline opens work smoothly later
+        try {
+          await loginAccount({ email, password, remember });
+        } catch {
+          try {
+            await registerAccount({ name, propertyName, email, password, remember });
+          } catch {
+            // Existing local account with different password — keep cloud session active
+          }
+        }
+        syncOwnerFromAuthUser({ name, email, propertyName });
+        hideAuthScreen();
+        renderCurrentView();
+        await syncOnSignIn();
+        checkMonthlyReportAutoEmail();
+        showToast(`Signed in online as ${email}!`);
+        if (store.getSettings().autoCheckUpdates !== false) {
+          setTimeout(() => checkForAppUpdates(false), 1200);
+        }
+        return;
+      } catch (err) {
+        const msg = err?.message || '';
+        // Allow local offline account login only if no cloud account or network error
+        if (msg.toLowerCase().includes('email not confirmed')) {
+          setAuthError('Please open your Gmail inbox and click the Supabase confirmation link first, then Log In.');
+          return;
+        }
+        if (msg.toLowerCase().includes('invalid login')) {
+          // Check if they only have an older local offline account
+          try {
+            const localUser = await loginAccount({ email, password, remember });
+            syncOwnerFromAuthUser(localUser);
+            hideAuthScreen();
+            renderCurrentView();
+            checkMonthlyReportAutoEmail();
+            showToast(`Signed in locally (offline). Register once to enable cloud sync.`);
+            return;
+          } catch {
+            setAuthError('Incorrect Gmail or password.');
+            return;
+          }
+        }
+        setAuthError(msg || 'Could not sign in.');
+        return;
+      }
+    }
+
+    // 2. Offline fallback login
     try {
-      const user = await loginAccount({
-        email: $('#login-email').value,
-        password: $('#login-password').value,
-        remember: $('#login-remember').checked,
-      });
+      const user = await loginAccount({ email, password, remember });
       syncOwnerFromAuthUser(user);
       hideAuthScreen();
       renderCurrentView();
       checkMonthlyReportAutoEmail();
-      showToast(`Welcome back, ${user.name}!`);
-      if (store.getSettings().autoCheckUpdates !== false) {
-        setTimeout(() => checkForAppUpdates(false), 1200);
-      }
+      showToast(`Welcome back, ${user.name}! (Offline)`);
     } catch (err) {
-      setAuthError(err.message || 'Could not log in.');
+      setAuthError(err.message || 'Could not log in offline.');
     }
   });
 
   $('#form-register').addEventListener('submit', async (e) => {
     e.preventDefault();
     setAuthError('');
+    const name = $('#reg-name').value.trim();
+    const propertyName = $('#reg-property').value.trim();
+    const email = $('#reg-email').value.trim().toLowerCase();
     const pw = $('#reg-password').value;
     const confirm = $('#reg-confirm').value;
+    const recoveryPin = $('#reg-pin').value.trim();
     if (pw !== confirm) {
       setAuthError('Passwords do not match.');
       return;
     }
+
     try {
-      const user = await registerAccount({
-        name: $('#reg-name').value,
-        propertyName: $('#reg-property').value,
-        email: $('#reg-email').value,
-        password: pw,
-        recoveryPin: $('#reg-pin').value,
-        remember: true,
-      });
-      syncOwnerFromAuthUser(user);
+      let cloudMsg = '';
+      if (navigator.onLine) {
+        const res = await cloudSignUp({ email, password: pw, name, propertyName });
+        // Always mirror locally for fast offline access
+        try {
+          await registerAccount({ name, propertyName, email, password: pw, recoveryPin, remember: true });
+        } catch {
+          // Already registered locally
+        }
+        if (res.needsEmailConfirm) {
+          setAuthTab('login');
+          $('#login-email').value = email;
+          setAuthError('Account created! Open your Gmail inbox and click the confirmation link, then Log In.');
+          return;
+        }
+        cloudMsg = ' & cloud sync enabled!';
+      } else {
+        await registerAccount({ name, propertyName, email, password: pw, recoveryPin, remember: true });
+      }
+      syncOwnerFromAuthUser({ name, email, propertyName });
       hideAuthScreen();
       renderCurrentView();
+      if (isCloudSignedIn() && navigator.onLine) {
+        syncWithCloud({ manual: false });
+      }
       checkMonthlyReportAutoEmail();
-      showToast(`Account created for ${user.email}!`);
+      showToast(`Account created for ${email}${cloudMsg}`);
       if (store.getSettings().autoCheckUpdates !== false) {
         setTimeout(() => checkForAppUpdates(false), 1200);
       }
@@ -2617,7 +2736,7 @@ function bindAuthEvents() {
 
 // ---------- AUTOMATED MONTHLY EMAIL REPORT SYSTEM ----------
 function getReportRecipientEmail() {
-  const user = getCurrentUser();
+  const user = getCurrentUser() || getCloudSession()?.user;
   const s = store.getSettings();
   return (user?.email || s.ownerEmail || '').trim();
 }
@@ -2688,6 +2807,157 @@ function checkMonthlyReportAutoEmail() {
   $('#monthly-email-banner').hidden = false;
 }
 
+// ---------- ONLINE CLOUD SYNC (SUPABASE) ----------
+let cloudSyncTimer = null;
+let cloudSyncBusy = false;
+
+function refreshCloudSyncBox(statusOverride = null) {
+  const badge = $('#cloud-status-badge');
+  const box = $('#cloud-sync-box');
+  if (!badge || !box) return;
+  const session = getCloudSession();
+  const meta = getCloudMeta();
+
+  if (!session?.user?.id) {
+    badge.className = 'badge badge-vacant';
+    badge.textContent = 'Offline Only';
+    box.innerHTML = 'Not signed into online cloud yet. Tap <strong>Connect / Switch Cloud Account</strong> and log in with your Gmail to save data online.';
+    return;
+  }
+
+  badge.className = meta.lastError ? 'badge badge-partial' : 'badge badge-paid';
+  badge.textContent = meta.lastError ? 'Sync Pending' : 'Online Connected';
+
+  if (statusOverride) {
+    box.innerHTML = statusOverride;
+    return;
+  }
+
+  const last = meta.lastSyncedAt ? new Date(meta.lastSyncedAt).toLocaleString() : 'Not synced yet';
+  box.innerHTML = `
+    Account: <strong>${escapeHtml(session.user.email)}</strong><br>
+    Last synced: <strong>${escapeHtml(last)}</strong>
+    ${meta.lastError ? `<br><span style="color:var(--danger);font-size:0.78rem;">${escapeHtml(meta.lastError)}</span>` : ''}
+  `;
+}
+
+function collectReferencedDocMetas(stateObj) {
+  const metas = [];
+  for (const r of stateObj?.rooms || []) {
+    if (r.activeTenant?.aadhaarFront?.id) metas.push(r.activeTenant.aadhaarFront);
+    if (r.activeTenant?.aadhaarBack?.id) metas.push(r.activeTenant.aadhaarBack);
+    for (const h of r.tenantHistory || []) {
+      if (h.aadhaarFront?.id) metas.push(h.aadhaarFront);
+      if (h.aadhaarBack?.id) metas.push(h.aadhaarBack);
+    }
+  }
+  return metas;
+}
+
+async function pullFromCloudAndApply(showMessage = false) {
+  try {
+    const cloud = await pullDiaryFromCloud();
+    if (!cloud?.data) {
+      if (showMessage) showToast('No online backup found yet — syncing your local data up now.');
+      return false;
+    }
+    const stats = store.replaceStateFromCloud(cloud.data, cloud.updatedAt);
+    // Download any Aadhaar files referenced in cloud state that aren't stored locally
+    const metas = collectReferencedDocMetas(cloud.data);
+    for (const m of metas) {
+      const localDoc = await getDoc(m.id).catch(() => null);
+      if (!localDoc) {
+        const fetched = await downloadDocFromCloud(m).catch(() => null);
+        if (fetched) await saveDoc(fetched).catch(() => {});
+      }
+    }
+    setCloudMeta({ lastSyncedAt: new Date().toISOString(), lastError: '' });
+    applyTheme(store.getSettings().theme);
+    renderCurrentView();
+    refreshCloudSyncBox();
+    if (showMessage) showToast(`Restored ${stats.rooms} rooms & ${stats.bills} bills from cloud!`);
+    return true;
+  } catch (err) {
+    setCloudMeta({ lastError: err?.message || 'Cloud restore failed' });
+    refreshCloudSyncBox();
+    if (showMessage) showToast(err?.message || 'Could not restore from cloud.');
+    return false;
+  }
+}
+
+async function syncWithCloud({ manual = false } = {}) {
+  if (!isCloudSignedIn()) {
+    if (manual) showToast('Sign in with your Gmail cloud account first.');
+    return;
+  }
+  if (!navigator.onLine) {
+    if (manual) showToast('You are offline. Changes will auto-sync when online.');
+    return;
+  }
+  if (cloudSyncBusy) return;
+  cloudSyncBusy = true;
+  if (manual) {
+    const btn = $('#btn-cloud-sync-now');
+    if (btn) {
+      btn.disabled = true;
+      btn.textContent = 'Syncing…';
+    }
+  }
+  try {
+    await pushDiaryToCloud(store.state);
+    // Upload all local Aadhaar files safely to private Supabase Storage
+    const docs = await getAllDocs().catch(() => []);
+    for (const doc of docs) {
+      await uploadDocToCloud(doc).catch(() => {});
+    }
+    refreshCloudSyncBox();
+    if (manual) showToast('Synced all data & Aadhaar files to cloud!');
+  } catch (err) {
+    const msg = err?.message || 'Sync failed';
+    setCloudMeta({ lastError: msg });
+    refreshCloudSyncBox();
+    if (manual) showToast(msg);
+  } finally {
+    cloudSyncBusy = false;
+    const btn = $('#btn-cloud-sync-now');
+    if (btn) {
+      btn.disabled = false;
+      btn.textContent = 'Sync Now';
+    }
+  }
+}
+
+async function syncOnSignIn() {
+  if (!isCloudSignedIn() || !navigator.onLine) return;
+  try {
+    const cloud = await pullDiaryFromCloud();
+    const localStats = store.getStorageStats();
+    if (cloud?.data && localStats.rooms === 0 && localStats.bills === 0) {
+      // Fresh phone: automatically pull everything from cloud!
+      await pullFromCloudAndApply(true);
+    } else if (!cloud?.data && (localStats.rooms > 0 || localStats.bills > 0)) {
+      // Existing local phone connecting for the first time: push everything up!
+      await syncWithCloud({ manual: false });
+      showToast('Backed up your local diary to Supabase Cloud!');
+    } else if (cloud?.updatedAt && store.state.updatedAt && cloud.updatedAt > store.state.updatedAt) {
+      await pullFromCloudAndApply(false);
+    } else {
+      await syncWithCloud({ manual: false });
+    }
+  } catch (err) {
+    setCloudMeta({ lastError: err?.message || '' });
+    refreshCloudSyncBox();
+  }
+}
+
+function scheduleCloudSync() {
+  if (!isCloudSignedIn()) return;
+  clearTimeout(cloudSyncTimer);
+  cloudSyncTimer = setTimeout(() => {
+    syncWithCloud({ manual: false });
+  }, 1500);
+}
+
 // ---------- INIT ----------
 function init() {
   applyTheme(store.getSettings().theme);
@@ -2695,15 +2965,22 @@ function init() {
   setupUserInvalidAria();
   bindEvents();
   bindAuthEvents();
+  store.onChange(() => scheduleCloudSync());
+  window.addEventListener('online', () => {
+    if (isCloudSignedIn()) syncWithCloud({ manual: false });
+  });
   renderCurrentView();
   registerPwa();
 
-  const currentUser = getCurrentUser();
+  const currentUser = getCurrentUser() || getCloudSession()?.user;
   if (!currentUser) {
     showAuthScreen();
   } else {
     hideAuthScreen();
     checkMonthlyReportAutoEmail();
+    if (isCloudSignedIn() && navigator.onLine) {
+      setTimeout(() => syncWithCloud({ manual: false }), 2500);
+    }
     if (store.getSettings().autoCheckUpdates !== false) {
       setTimeout(() => checkForAppUpdates(false), 1500);
     }

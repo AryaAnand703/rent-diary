@@ -1,5 +1,5 @@
 // RentDiary — Offline-First Service Worker
-const CACHE_NAME = 'rentdiary-cache-v18';
+const CACHE_NAME = 'rentdiary-cache-v19';
 const APP_ASSETS = [
   './',
   './index.html',
@@ -11,6 +11,7 @@ const APP_ASSETS = [
   './js/pdf.js',
   './js/docs.js',
   './js/auth.js',
+  './js/cloud.js',
   './icons/icon.svg',
   './icons/icon-192.png',
   './icons/icon-512.png',
