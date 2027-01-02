@@ -12,7 +12,19 @@ import {
 } from './utils.js';
 
 const STORAGE_KEY = 'rentdiary_v1';
+const ACCOUNT_KEY_PREFIX = 'rentdiary_v1__';
+const LEGACY_MIGRATED_KEY = 'rentdiary_legacy_migrated_for_v1';
 const SCHEMA_VERSION = 1;
+
+function normalizeEmailKey(email) {
+  return String(email || '').trim().toLowerCase();
+}
+
+function getAccountStorageKey(email) {
+  const norm = normalizeEmailKey(email);
+  if (!norm) return null;
+  return ACCOUNT_KEY_PREFIX + norm.replace(/[^a-z0-9]/g, '_');
+}
 
 export function createDefaultSettings() {
   return {
@@ -88,8 +100,67 @@ function normalizeState(raw) {
 
 class RentStore {
   constructor() {
-    this.state = this.load();
+    this.activeAccount = null;
+    this.storageKey = null;
+    this.state = createEmptyState();
     this.listeners = new Set();
+  }
+
+  switchAccount(email) {
+    const norm = normalizeEmailKey(email);
+    const key = getAccountStorageKey(norm);
+    if (!norm || !key) {
+      this.clearActiveSessionState();
+      return this.state;
+    }
+
+    this.activeAccount = norm;
+    this.storageKey = key;
+
+    // Load strictly this account's local data first
+    let existingRaw = null;
+    try {
+      existingRaw = localStorage.getItem(key);
+    } catch {
+      existingRaw = null;
+    }
+
+    if (existingRaw) {
+      try {
+        this.state = normalizeState(JSON.parse(existingRaw));
+        return this.state;
+      } catch {
+        this.state = createEmptyState();
+        return this.state;
+      }
+    }
+
+    // One-time safe migration from legacy single-key storage ONLY if ownerEmail matches this account
+    try {
+      const migratedFor = normalizeEmailKey(localStorage.getItem(LEGACY_MIGRATED_KEY));
+      const legacyText = localStorage.getItem(STORAGE_KEY);
+      if (legacyText && (!migratedFor || migratedFor === norm)) {
+        const legacyParsed = JSON.parse(legacyText);
+        const legacyOwnerEmail = normalizeEmailKey(legacyParsed?.settings?.ownerEmail);
+        if (legacyOwnerEmail && legacyOwnerEmail === norm) {
+          this.state = normalizeState(legacyParsed);
+          localStorage.setItem(key, JSON.stringify(this.state));
+          localStorage.setItem(LEGACY_MIGRATED_KEY, norm);
+          return this.state;
+        }
+      }
+    } catch {
+      // Ignore legacy parse errors and start cleanly
+    }
+
+    this.state = createEmptyState();
+    return this.state;
+  }
+
+  clearActiveSessionState() {
+    this.activeAccount = null;
+    this.storageKey = null;
+    this.state = createEmptyState();
   }
 
   onChange(fn) {
@@ -98,8 +169,9 @@ class RentStore {
   }
 
   load() {
+    if (!this.storageKey) return createEmptyState();
     try {
-      const text = localStorage.getItem(STORAGE_KEY);
+      const text = localStorage.getItem(this.storageKey);
       if (!text) return createEmptyState();
       return normalizeState(JSON.parse(text));
     } catch {
@@ -109,8 +181,9 @@ class RentStore {
 
   save({ silent = false } = {}) {
     this.state.updatedAt = new Date().toISOString();
+    if (!this.storageKey) return true;
     try {
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(this.state));
+      localStorage.setItem(this.storageKey, JSON.stringify(this.state));
       if (!silent) {
         for (const fn of this.listeners) {
           try {
@@ -130,7 +203,9 @@ class RentStore {
   replaceStateFromCloud(cloudState, cloudUpdatedAt = null) {
     this.state = normalizeState(cloudState);
     if (cloudUpdatedAt) this.state.updatedAt = cloudUpdatedAt;
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(this.state));
+    if (this.storageKey) {
+      localStorage.setItem(this.storageKey, JSON.stringify(this.state));
+    }
     return this.getStorageStats();
   }
 
@@ -203,6 +278,8 @@ class RentStore {
     room.activeTenant = {
       id: existing?.id || uid('tenant'),
       name: tenantData.name.trim(),
+      fatherName: (tenantData.fatherName !== undefined ? tenantData.fatherName : existing?.fatherName || '').trim(),
+      fatherPhone: (tenantData.fatherPhone !== undefined ? tenantData.fatherPhone : existing?.fatherPhone || '').trim(),
       phone: (tenantData.phone || '').trim(),
       address: (tenantData.address || '').trim(),
       moveInDate: tenantData.moveInDate || getTodayIso(),
@@ -210,6 +287,7 @@ class RentStore {
       occupants: Math.max(1, parseInt(tenantData.occupants, 10) || 1),
       idProofNote: (tenantData.idProofNote || '').trim(),
       emergencyContact: (tenantData.emergencyContact || '').trim(),
+      aadhaarPdf: tenantData.aadhaarPdf !== undefined ? tenantData.aadhaarPdf : existing?.aadhaarPdf || null,
       aadhaarFront: tenantData.aadhaarFront !== undefined ? tenantData.aadhaarFront : existing?.aadhaarFront || null,
       aadhaarBack: tenantData.aadhaarBack !== undefined ? tenantData.aadhaarBack : existing?.aadhaarBack || null,
     };
@@ -656,7 +734,7 @@ class RentStore {
   getStorageStats() {
     let bytes = 0;
     try {
-      const raw = localStorage.getItem(STORAGE_KEY) || '';
+      const raw = this.storageKey ? localStorage.getItem(this.storageKey) || '' : '';
       bytes = new Blob([raw]).size;
     } catch {
       bytes = 0;

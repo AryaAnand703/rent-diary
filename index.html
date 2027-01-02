@@ -393,7 +393,7 @@
       <div class="card">
         <h2 class="section-title">App Updates</h2>
         <p class="hint" style="margin:0.25rem 0 0.65rem;">Automatically checks GitHub Releases for new versions when online. Your rent data &amp; Aadhaar files stay strictly offline on your phone.</p>
-        <div class="info-box" id="update-status-box">Current version: <strong>v1.4.0</strong></div>
+        <div class="info-box" id="update-status-box">Current version: <strong>v1.5.0</strong></div>
         <label class="switch-label" style="margin-top:0.45rem;">
           <span>Auto-check for updates on open</span>
           <input type="checkbox" id="set-auto-update">
@@ -519,6 +519,16 @@
       </div>
       <div class="form-row-2">
         <div class="field">
+          <label for="tenant-father-name">Father's Name</label>
+          <input type="text" id="tenant-father-name" placeholder="e.g. Ramesh Verma">
+        </div>
+        <div class="field">
+          <label for="tenant-father-phone">Father's Phone No.</label>
+          <input type="tel" id="tenant-father-phone" inputmode="tel" placeholder="9876543210">
+        </div>
+      </div>
+      <div class="form-row-2">
+        <div class="field">
           <label for="tenant-phone">WhatsApp Phone No.</label>
           <span class="hint">10 digits or with country code</span>
           <input type="tel" id="tenant-phone" inputmode="tel" placeholder="9876543210">
@@ -548,29 +558,17 @@
         <input type="text" id="tenant-idproof" placeholder="e.g. Aadhaar ending 4821">
       </div>
       <div class="field">
-        <label>Aadhaar Card Upload (Saved Offline on Phone)</label>
-        <span class="hint">Upload JPG, PNG, or PDF. Photos are auto-compressed and stored privately on this device only.</span>
-        <div class="doc-upload-grid">
-          <div class="doc-slot" id="slot-aadhaar-front">
-            <div class="doc-slot-title">Aadhaar Front</div>
-            <div class="doc-slot-preview" id="preview-aadhaar-front">No file added</div>
-            <div class="doc-slot-actions">
-              <button type="button" class="btn btn-soft btn-sm" data-doc-upload="front">Upload</button>
-              <button type="button" class="btn btn-sm" data-doc-view="front" hidden>View</button>
-              <button type="button" class="btn btn-danger btn-sm" data-doc-remove="front" hidden>Remove</button>
-            </div>
-            <input type="file" id="input-aadhaar-front" accept="image/*,application/pdf" hidden>
+        <label>Aadhaar Card (Single PDF Only)</label>
+        <span class="hint">Upload one combined PDF file (.pdf, max 5 MB). Stored privately on your phone &amp; synced online if signed in.</span>
+        <div class="doc-slot" id="slot-aadhaar-pdf">
+          <div class="doc-slot-title">Aadhaar PDF</div>
+          <div class="doc-slot-preview" id="preview-aadhaar-pdf">No PDF added</div>
+          <div class="doc-slot-actions">
+            <button type="button" class="btn btn-soft btn-sm" data-doc-upload="pdf">Upload PDF</button>
+            <button type="button" class="btn btn-sm" data-doc-view="pdf" hidden>View / Download</button>
+            <button type="button" class="btn btn-danger btn-sm" data-doc-remove="pdf" hidden>Remove</button>
           </div>
-          <div class="doc-slot" id="slot-aadhaar-back">
-            <div class="doc-slot-title">Aadhaar Back (opt.)</div>
-            <div class="doc-slot-preview" id="preview-aadhaar-back">No file added</div>
-            <div class="doc-slot-actions">
-              <button type="button" class="btn btn-soft btn-sm" data-doc-upload="back">Upload</button>
-              <button type="button" class="btn btn-sm" data-doc-view="back" hidden>View</button>
-              <button type="button" class="btn btn-danger btn-sm" data-doc-remove="back" hidden>Remove</button>
-            </div>
-            <input type="file" id="input-aadhaar-back" accept="image/*,application/pdf" hidden>
-          </div>
+          <input type="file" id="input-aadhaar-pdf" accept="application/pdf,.pdf" hidden>
         </div>
       </div>
       <div class="field">

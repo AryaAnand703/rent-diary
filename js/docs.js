@@ -44,6 +44,25 @@ function loadImageFromUrl(src) {
   });
 }
 
+export async function preparePdfOnlyFile(file) {
+  if (!file) throw new Error('No file selected.');
+  const mime = (file.type || '').toLowerCase();
+  const isPdf = mime === 'application/pdf' || String(file.name || '').toLowerCase().endsWith('.pdf');
+  if (!isPdf) {
+    throw new Error('Please upload a PDF file only (.pdf).');
+  }
+  if (file.size > MAX_RAW_PDF_BYTES) {
+    throw new Error('PDF is too large (max 5 MB). Please choose a smaller PDF.');
+  }
+  const dataUrl = await fileToDataUrl(file);
+  return {
+    name: file.name || 'aadhaar.pdf',
+    mimeType: 'application/pdf',
+    size: file.size,
+    dataUrl,
+  };
+}
+
 export async function prepareDocumentFile(file) {
   if (!file) throw new Error('No file selected.');
   const mime = file.type || '';

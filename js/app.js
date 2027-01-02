@@ -29,7 +29,7 @@ import {
   generateMonthlyReportPdfBlob,
 } from './pdf.js';
 import {
-  prepareDocumentFile,
+  preparePdfOnlyFile,
   saveDoc,
   getDoc,
   deleteDoc,
@@ -55,12 +55,13 @@ import {
   cloudSignOut,
   pushDiaryToCloud,
   pullDiaryFromCloud,
+  syncRentersTableToCloud,
   uploadDocToCloud,
   downloadDocFromCloud,
   deleteDocFromCloud,
 } from './cloud.js';
 
-const APP_VERSION = '1.4.0';
+const APP_VERSION = '1.5.0';
 const UPDATE_REPO = 'AryaAnand703/rent-diary';
 
 const state = {
@@ -74,7 +75,7 @@ const state = {
   rentersSearch: '',
   waContext: null, // { type: 'bill' | 'report', billId?, reportMonth?, mode: 'bill' | 'reminder' | 'receipt' }
   pdfBillId: null,
-  tenantDocDraft: { front: null, back: null }, // { meta, dataUrl?, pendingSave?, pendingRemove?, oldId? }
+  tenantDocDraft: { pdf: null }, // { meta, dataUrl?, pendingSave?, pendingRemove?, oldId? }
   viewingDoc: null,
   deferredInstallPrompt: null,
   updateInfo: null, // { latestTag, apkUrl, releaseUrl, notes, apkSize, swWaiting? }
@@ -496,11 +497,12 @@ function renderRooms() {
               ? `
                 <div class="bill-breakdown">
                   <span>Phone: <strong>${escapeHtml(t.phone || '—')}</strong></span>
+                  ${t.fatherName ? `<span>Father: <strong>${escapeHtml(t.fatherName)}${t.fatherPhone ? ` (${escapeHtml(t.fatherPhone)})` : ''}</strong></span>` : t.fatherPhone ? `<span>Father No.: <strong>${escapeHtml(t.fatherPhone)}</strong></span>` : ''}
                   <span>Since: <strong>${escapeHtml(formatDate(t.moveInDate))}</strong></span>
                   <span>Deposit: <strong>${escapeHtml(formatMoney(t.deposit, c))}</strong></span>
                   <span>People: <strong>${t.occupants || 1}</strong></span>
                   ${t.idProofNote ? `<span>ID: <strong>${escapeHtml(t.idProofNote)}</strong></span>` : ''}
-                  ${t.aadhaarFront || t.aadhaarBack ? `<span class="badge badge-paid">Aadhaar saved</span>` : ''}
+                  ${t.aadhaarPdf || t.aadhaarFront || t.aadhaarBack ? `<span class="badge badge-paid">Aadhaar PDF</span>` : ''}
                 </div>
                 ${t.address ? `<div class="address-line"><strong>Address:</strong> ${escapeHtml(t.address)}</div>` : ''}
               `
@@ -577,11 +579,13 @@ function renderRenters() {
   const filtered = enriched.filter((entry) => {
     const t = entry.tenant;
     if (state.renterFilter === 'active' && !entry.isActive) return false;
-    if (state.renterFilter === 'aadhaar' && !(t.aadhaarFront || t.aadhaarBack)) return false;
+    if (state.renterFilter === 'aadhaar' && !(t.aadhaarPdf || t.aadhaarFront || t.aadhaarBack)) return false;
     if (state.renterFilter === 'due' && (!entry.isActive || entry.pendingTotal <= 0)) return false;
     if (!q) return true;
     return (
       (t.name || '').toLowerCase().includes(q) ||
+      (t.fatherName || '').toLowerCase().includes(q) ||
+      (t.fatherPhone || '').toLowerCase().includes(q) ||
       (t.phone || '').toLowerCase().includes(q) ||
       (t.address || '').toLowerCase().includes(q) ||
       (entry.roomNumber || '').toLowerCase().includes(q)
@@ -599,7 +603,7 @@ function renderRenters() {
       const phone = (t.phone || '').trim();
       const digits = sanitizePhoneDigits(phone, cc);
       const waHref = digits ? buildWhatsAppUrl(phone, `Hello ${t.name},`, cc) : '';
-      const hasAadhaar = Boolean(t.aadhaarFront || t.aadhaarBack);
+      const hasAadhaar = Boolean(t.aadhaarPdf || t.aadhaarFront || t.aadhaarBack);
 
       return `
         <article class="item-card ${entry.isActive ? (entry.pendingTotal > 0 ? 'status-pending' : 'status-paid') : 'status-vacant'}">
@@ -657,6 +661,7 @@ async function openRenterProfileDialog(roomId, historyIndex = -1) {
   const c = settings.currency || '₹';
   const cc = settings.countryCode || '91';
   const phone = (t.phone || '').trim();
+  const fatherPhone = (t.fatherPhone || '').trim();
   const emergency = (t.emergencyContact || '').trim();
   const waHref = phone ? buildWhatsAppUrl(phone, `Hello ${t.name},`, cc) : '';
   const bills = isActive ? store.getBillsForRoom(room.id) : [];
@@ -664,13 +669,12 @@ async function openRenterProfileDialog(roomId, historyIndex = -1) {
 
   $('#dialog-renter-profile-title').textContent = `${t.name} — Room ${room.number}`;
 
-  const docCardHtml = (side, meta) => {
-    const label = side === 'front' ? 'Aadhaar Front' : 'Aadhaar Back';
+  const docCardHtml = (key, meta, label) => {
     if (!meta) {
       return `
         <div class="profile-doc-card">
           <div class="doc-slot-title">${label}</div>
-          <div class="doc-slot-preview">Not uploaded</div>
+          <div class="doc-slot-preview">No PDF uploaded</div>
         </div>
       `;
     }
@@ -678,10 +682,10 @@ async function openRenterProfileDialog(roomId, historyIndex = -1) {
     return `
       <div class="profile-doc-card">
         <div class="doc-slot-title">${label}</div>
-        <div class="doc-slot-preview" id="profile-doc-preview-${side}">
+        <div class="doc-slot-preview" id="profile-doc-preview-${key}">
           ${isPdf ? `<span class="doc-pdf-badge">PDF • ${escapeHtml(meta.name || 'aadhaar.pdf')}</span>` : 'Loading…'}
         </div>
-        <button type="button" class="btn btn-soft btn-sm" data-profile-doc-view="${side}">View / Download</button>
+        <button type="button" class="btn btn-soft btn-sm" data-profile-doc-view="${key}">View / Download</button>
       </div>
     `;
   };
@@ -724,11 +728,14 @@ async function openRenterProfileDialog(roomId, historyIndex = -1) {
     <div class="action-row">
       ${phone ? `<a class="btn btn-soft btn-grow" data-ext-link="tel" href="tel:${escapeHtml(phone.replace(/\s+/g, ''))}">Call ${escapeHtml(phone)}</a>` : ''}
       ${waHref ? `<a class="btn btn-whatsapp btn-grow" data-ext-link="wa" href="${escapeHtml(waHref)}" target="_blank" rel="noopener noreferrer">Message on WhatsApp</a>` : ''}
+      ${fatherPhone ? `<a class="btn btn-grow" data-ext-link="tel" href="tel:${escapeHtml(fatherPhone.replace(/\s+/g, ''))}">Call Father</a>` : ''}
       ${emergency ? `<a class="btn btn-grow" data-ext-link="tel" href="tel:${escapeHtml(emergency.replace(/\s+/g, ''))}">Emergency Call</a>` : ''}
     </div>
 
     <div class="profile-detail-list">
       <div class="profile-detail-row"><span class="profile-detail-label">Phone Number</span><span class="profile-detail-val">${escapeHtml(phone || '—')}</span></div>
+      <div class="profile-detail-row"><span class="profile-detail-label">Father's Name</span><span class="profile-detail-val">${escapeHtml(t.fatherName || '—')}</span></div>
+      <div class="profile-detail-row"><span class="profile-detail-label">Father's Phone</span><span class="profile-detail-val">${escapeHtml(fatherPhone || '—')}</span></div>
       <div class="profile-detail-row"><span class="profile-detail-label">Permanent Address</span><span class="profile-detail-val">${escapeHtml(t.address || '—')}</span></div>
       <div class="profile-detail-row"><span class="profile-detail-label">Monthly Rent</span><span class="profile-detail-val tabular">${escapeHtml(formatMoney(room.baseRent, c))}</span></div>
       <div class="profile-detail-row"><span class="profile-detail-label">Security Deposit</span><span class="profile-detail-val tabular">${escapeHtml(formatMoney(t.deposit || 0, c))}</span></div>
@@ -740,10 +747,11 @@ async function openRenterProfileDialog(roomId, historyIndex = -1) {
     </div>
 
     <div>
-      <div style="font-weight:700; font-size:0.9rem; margin-bottom:0.45rem;">Aadhaar Card Documents</div>
-      <div class="profile-doc-grid">
-        ${docCardHtml('front', t.aadhaarFront)}
-        ${docCardHtml('back', t.aadhaarBack)}
+      <div style="font-weight:700; font-size:0.9rem; margin-bottom:0.45rem;">Aadhaar Card (PDF)</div>
+      <div style="display:flex; flex-direction:column; gap:0.5rem;">
+        ${docCardHtml('pdf', t.aadhaarPdf, 'Aadhaar PDF')}
+        ${t.aadhaarFront ? docCardHtml('front', t.aadhaarFront, 'Legacy Aadhaar Front') : ''}
+        ${t.aadhaarBack ? docCardHtml('back', t.aadhaarBack, 'Legacy Aadhaar Back') : ''}
       </div>
     </div>
 
@@ -1035,7 +1043,7 @@ function renderSettings() {
                   <div class="hint">${phone ? escapeHtml(phone) : 'No phone saved'}</div>
                 </div>
               </div>
-              ${t.aadhaarFront || t.aadhaarBack ? '<span class="badge badge-paid">Aadhaar</span>' : ''}
+              ${t.aadhaarPdf || t.aadhaarFront || t.aadhaarBack ? '<span class="badge badge-paid">Aadhaar</span>' : ''}
             </div>
             <div class="quick-renter-addr"><strong>Address:</strong> ${escapeHtml(t.address || 'Not added yet')}</div>
             <div class="card-actions">
@@ -1060,7 +1068,7 @@ function renderSettings() {
 
   // 4. About summary card
   const docCount = renters.reduce(
-    (sum, e) => sum + (e.tenant.aadhaarFront ? 1 : 0) + (e.tenant.aadhaarBack ? 1 : 0),
+    (sum, e) => sum + (e.tenant.aadhaarPdf ? 1 : 0) + (e.tenant.aadhaarFront ? 1 : 0) + (e.tenant.aadhaarBack ? 1 : 0),
     0
   );
   $('#about-app-summary').innerHTML = `
@@ -1114,7 +1122,7 @@ function renderDocSlot(side) {
   removeBtn.hidden = !hasFile;
 
   if (!hasFile) {
-    preview.textContent = 'No file added';
+    preview.textContent = 'No PDF added';
     return;
   }
 
@@ -1186,7 +1194,7 @@ async function openDocViewer(side) {
     mimeType: meta.mimeType || 'image/jpeg',
     size: meta.size || 0,
   };
-  $('#dialog-doc-view-title').textContent = `Aadhaar ${side === 'front' ? 'Front' : 'Back'}`;
+  $('#dialog-doc-view-title').textContent = 'Aadhaar PDF';
   $('#doc-view-meta').textContent = `${state.viewingDoc.name} • ${formatBytes(state.viewingDoc.size)}`;
   const container = $('#doc-view-content');
   if (state.viewingDoc.mimeType === 'application/pdf') {
@@ -1212,6 +1220,8 @@ function openTenantDialog(roomId) {
     <strong>Room ${escapeHtml(room.number)}</strong> &bull; ${escapeHtml(room.type)} &bull; Base Rent ${escapeHtml(formatMoney(room.baseRent, c))}
   `;
   $('#tenant-name').value = t?.name || '';
+  $('#tenant-father-name').value = t?.fatherName || '';
+  $('#tenant-father-phone').value = t?.fatherPhone || '';
   $('#tenant-phone').value = t?.phone || '';
   $('#tenant-address').value = t?.address || '';
   $('#tenant-movein').value = t?.moveInDate || getTodayIso();
@@ -1222,13 +1232,10 @@ function openTenantDialog(roomId) {
   $('#btn-move-out-tenant').hidden = !t;
 
   state.tenantDocDraft = {
-    front: t?.aadhaarFront ? { meta: { ...t.aadhaarFront }, dataUrl: null, oldId: t.aadhaarFront.id } : null,
-    back: t?.aadhaarBack ? { meta: { ...t.aadhaarBack }, dataUrl: null, oldId: t.aadhaarBack.id } : null,
+    pdf: t?.aadhaarPdf ? { meta: { ...t.aadhaarPdf }, dataUrl: null, oldId: t.aadhaarPdf.id } : null,
   };
-  renderDocSlot('front');
-  renderDocSlot('back');
-  if (t?.aadhaarFront?.id) hydrateExistingDocPreview('front', t.aadhaarFront.id);
-  if (t?.aadhaarBack?.id) hydrateExistingDocPreview('back', t.aadhaarBack.id);
+  renderDocSlot('pdf');
+  if (t?.aadhaarPdf?.id) hydrateExistingDocPreview('pdf', t.aadhaarPdf.id);
 
   const histWrap = $('#tenant-history-wrap');
   const histList = $('#tenant-history-list');
@@ -1714,21 +1721,30 @@ function bindEvents() {
     const docBtn = e.target.closest('[data-profile-doc-view]');
     if (docBtn && state.profileTenant?.tenant) {
       const side = docBtn.dataset.profileDocView;
-      const meta = side === 'front' ? state.profileTenant.tenant.aadhaarFront : state.profileTenant.tenant.aadhaarBack;
+      const meta =
+        side === 'pdf'
+          ? state.profileTenant.tenant.aadhaarPdf
+          : side === 'front'
+            ? state.profileTenant.tenant.aadhaarFront
+            : state.profileTenant.tenant.aadhaarBack;
       if (!meta?.id) return;
       try {
-        const rec = await getDoc(meta.id);
+        let rec = await getDoc(meta.id);
+        if (!rec && isCloudSignedIn() && navigator.onLine) {
+          rec = await downloadDocFromCloud(meta).catch(() => null);
+          if (rec) await saveDoc(rec).catch(() => {});
+        }
         if (!rec?.dataUrl) {
           showToast('Document file not found on this device.');
           return;
         }
         state.viewingDoc = {
           dataUrl: rec.dataUrl,
-          name: meta.name || `aadhaar-${side}`,
-          mimeType: meta.mimeType || 'image/jpeg',
+          name: meta.name || `aadhaar.pdf`,
+          mimeType: meta.mimeType || 'application/pdf',
           size: meta.size || 0,
         };
-        $('#dialog-doc-view-title').textContent = `${state.profileTenant.tenant.name} — Aadhaar ${side === 'front' ? 'Front' : 'Back'}`;
+        $('#dialog-doc-view-title').textContent = `${state.profileTenant.tenant.name} — Aadhaar ${side === 'pdf' ? 'PDF' : side === 'front' ? 'Front' : 'Back'}`;
         $('#doc-view-meta').textContent = `${state.viewingDoc.name} • ${formatBytes(state.viewingDoc.size)}`;
         const container = $('#doc-view-content');
         if (state.viewingDoc.mimeType === 'application/pdf') {
@@ -1774,9 +1790,11 @@ function bindEvents() {
         okLabel: 'Delete Room',
       });
       if (ok) {
+        if (room.activeTenant?.aadhaarPdf?.id) deleteDoc(room.activeTenant.aadhaarPdf.id).catch(() => {});
         if (room.activeTenant?.aadhaarFront?.id) deleteDoc(room.activeTenant.aadhaarFront.id).catch(() => {});
         if (room.activeTenant?.aadhaarBack?.id) deleteDoc(room.activeTenant.aadhaarBack.id).catch(() => {});
         for (const h of room.tenantHistory || []) {
+          if (h.aadhaarPdf?.id) deleteDoc(h.aadhaarPdf.id).catch(() => {});
           if (h.aadhaarFront?.id) deleteDoc(h.aadhaarFront.id).catch(() => {});
           if (h.aadhaarBack?.id) deleteDoc(h.aadhaarBack.id).catch(() => {});
         }
@@ -1820,37 +1838,34 @@ function bindEvents() {
     renderCurrentView();
   });
 
-  // Aadhaar upload/view/remove controls inside tenant dialog
-  for (const side of ['front', 'back']) {
-    const input = $(`#input-aadhaar-${side}`);
-    input.addEventListener('change', async (e) => {
-      const file = e.target.files?.[0];
-      e.target.value = '';
-      if (!file) return;
-      try {
-        const prepared = await prepareDocumentFile(file);
-        const oldId = state.tenantDocDraft[side]?.oldId || state.tenantDocDraft[side]?.meta?.id || null;
-        const newId = `doc_${Date.now().toString(36)}_${side}_${Math.random().toString(36).slice(2, 6)}`;
-        state.tenantDocDraft[side] = {
-          meta: {
-            id: newId,
-            name: prepared.name,
-            mimeType: prepared.mimeType,
-            size: prepared.size,
-            updatedAt: new Date().toISOString(),
-          },
-          dataUrl: prepared.dataUrl,
-          pendingSave: true,
-          pendingRemove: false,
-          oldId,
-        };
-        renderDocSlot(side);
-        showToast(`Aadhaar ${side} ready (${formatBytes(prepared.size)}). Tap Save Renter!`);
-      } catch (err) {
-        showToast(err.message || 'Could not attach Aadhaar file.');
-      }
-    });
-  }
+  // Aadhaar single PDF upload/view/remove controls inside tenant dialog
+  $('#input-aadhaar-pdf').addEventListener('change', async (e) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    try {
+      const prepared = await preparePdfOnlyFile(file);
+      const oldId = state.tenantDocDraft.pdf?.oldId || state.tenantDocDraft.pdf?.meta?.id || null;
+      const newId = `doc_${Date.now().toString(36)}_pdf_${Math.random().toString(36).slice(2, 6)}`;
+      state.tenantDocDraft.pdf = {
+        meta: {
+          id: newId,
+          name: prepared.name,
+          mimeType: 'application/pdf',
+          size: prepared.size,
+          updatedAt: new Date().toISOString(),
+        },
+        dataUrl: prepared.dataUrl,
+        pendingSave: true,
+        pendingRemove: false,
+        oldId,
+      };
+      renderDocSlot('pdf');
+      showToast(`Aadhaar PDF ready (${formatBytes(prepared.size)}). Tap Save Renter!`);
+    } catch (err) {
+      showToast(err.message || 'Please upload a PDF file only (.pdf).');
+    }
+  });
 
   $('#dialog-tenant').addEventListener('click', (e) => {
     const uploadBtn = e.target.closest('[data-doc-upload]');
@@ -1884,45 +1899,45 @@ function bindEvents() {
     const roomId = $('#tenant-room-id').value;
     const finalDocs = {};
     try {
-      for (const side of ['front', 'back']) {
-        const draft = state.tenantDocDraft[side];
-        if (!draft) {
-          finalDocs[side] = null;
-        } else if (draft.pendingRemove) {
-          if (draft.oldId) {
-            await deleteDoc(draft.oldId).catch(() => {});
-            deleteDocFromCloud(draft.oldId).catch(() => {});
-          }
-          finalDocs[side] = null;
-        } else if (draft.pendingSave) {
-          const docRecord = {
-            id: draft.meta.id,
-            name: draft.meta.name,
-            mimeType: draft.meta.mimeType,
-            size: draft.meta.size,
-            dataUrl: draft.dataUrl,
-            updatedAt: draft.meta.updatedAt,
-          };
-          await saveDoc(docRecord);
-          if (isCloudSignedIn() && navigator.onLine) {
-            uploadDocToCloud(docRecord).catch(() => {});
-          }
-          if (draft.oldId && draft.oldId !== draft.meta.id) {
-            await deleteDoc(draft.oldId).catch(() => {});
-            deleteDocFromCloud(draft.oldId).catch(() => {});
-          }
-          finalDocs[side] = draft.meta;
-        } else {
-          finalDocs[side] = draft.meta;
+      const draft = state.tenantDocDraft.pdf;
+      if (!draft) {
+        finalDocs.pdf = null;
+      } else if (draft.pendingRemove) {
+        if (draft.oldId) {
+          await deleteDoc(draft.oldId).catch(() => {});
+          deleteDocFromCloud(draft.oldId).catch(() => {});
         }
+        finalDocs.pdf = null;
+      } else if (draft.pendingSave) {
+        const docRecord = {
+          id: draft.meta.id,
+          name: draft.meta.name,
+          mimeType: 'application/pdf',
+          size: draft.meta.size,
+          dataUrl: draft.dataUrl,
+          updatedAt: draft.meta.updatedAt,
+        };
+        await saveDoc(docRecord);
+        if (isCloudSignedIn() && navigator.onLine) {
+          uploadDocToCloud(docRecord).catch(() => {});
+        }
+        if (draft.oldId && draft.oldId !== draft.meta.id) {
+          await deleteDoc(draft.oldId).catch(() => {});
+          deleteDocFromCloud(draft.oldId).catch(() => {});
+        }
+        finalDocs.pdf = draft.meta;
+      } else {
+        finalDocs.pdf = draft.meta;
       }
     } catch (err) {
-      showToast(err.message || 'Could not save Aadhaar document on phone.');
+      showToast(err.message || 'Could not save Aadhaar PDF on phone.');
       return;
     }
 
     store.saveTenant(roomId, {
       name: $('#tenant-name').value,
+      fatherName: $('#tenant-father-name').value,
+      fatherPhone: $('#tenant-father-phone').value,
       phone: $('#tenant-phone').value,
       address: $('#tenant-address').value,
       moveInDate: $('#tenant-movein').value,
@@ -1930,8 +1945,7 @@ function bindEvents() {
       occupants: $('#tenant-occupants').value,
       idProofNote: $('#tenant-idproof').value,
       emergencyContact: $('#tenant-emergency').value,
-      aadhaarFront: finalDocs.front,
-      aadhaarBack: finalDocs.back,
+      aadhaarPdf: finalDocs.pdf,
     });
     closeDialog('dialog-tenant');
     showToast('Renter details & documents saved on phone.');
@@ -2125,6 +2139,9 @@ function bindEvents() {
     if (!ok) return;
     await cloudSignOut().catch(() => {});
     logoutAccount();
+    store.clearActiveSessionState();
+    applyTheme(store.getSettings().theme);
+    renderCurrentView();
     showAuthScreen('login');
     showToast('Logged out successfully.');
   });
@@ -2565,7 +2582,7 @@ function syncOwnerFromAuthUser(user) {
   const s = store.getSettings();
   const patch = {};
   if (!s.ownerName && user.name) patch.ownerName = user.name;
-  if (!s.ownerEmail && user.email) patch.ownerEmail = user.email;
+  if (user.email && s.ownerEmail !== user.email) patch.ownerEmail = user.email;
   if ((!s.propertyName || s.propertyName === 'My Rent Diary') && user.propertyName) {
     patch.propertyName = user.propertyName;
   }
@@ -2603,6 +2620,8 @@ function bindAuthEvents() {
     if (navigator.onLine) {
       try {
         const session = await cloudSignIn({ email, password });
+        // Isolate local storage strictly to this account BEFORE reading/syncing anything
+        store.switchAccount(email);
         const name = session.user?.user_metadata?.name || store.getSettings().ownerName || email.split('@')[0];
         const propertyName = session.user?.user_metadata?.property_name || store.getSettings().propertyName || '';
         // Mirror local session so offline opens work smoothly later
@@ -2616,6 +2635,7 @@ function bindAuthEvents() {
           }
         }
         syncOwnerFromAuthUser({ name, email, propertyName });
+        applyTheme(store.getSettings().theme);
         hideAuthScreen();
         renderCurrentView();
         await syncOnSignIn();
@@ -2636,7 +2656,9 @@ function bindAuthEvents() {
           // Check if they only have an older local offline account
           try {
             const localUser = await loginAccount({ email, password, remember });
+            store.switchAccount(email);
             syncOwnerFromAuthUser(localUser);
+            applyTheme(store.getSettings().theme);
             hideAuthScreen();
             renderCurrentView();
             checkMonthlyReportAutoEmail();
@@ -2655,7 +2677,9 @@ function bindAuthEvents() {
     // 2. Offline fallback login
     try {
       const user = await loginAccount({ email, password, remember });
+      store.switchAccount(email);
       syncOwnerFromAuthUser(user);
+      applyTheme(store.getSettings().theme);
       hideAuthScreen();
       renderCurrentView();
       checkMonthlyReportAutoEmail();
@@ -2699,7 +2723,9 @@ function bindAuthEvents() {
       } else {
         await registerAccount({ name, propertyName, email, password: pw, recoveryPin, remember: true });
       }
+      store.switchAccount(email);
       syncOwnerFromAuthUser({ name, email, propertyName });
+      applyTheme(store.getSettings().theme);
       hideAuthScreen();
       renderCurrentView();
       if (isCloudSignedIn() && navigator.onLine) {
@@ -2844,9 +2870,11 @@ function refreshCloudSyncBox(statusOverride = null) {
 function collectReferencedDocMetas(stateObj) {
   const metas = [];
   for (const r of stateObj?.rooms || []) {
+    if (r.activeTenant?.aadhaarPdf?.id) metas.push(r.activeTenant.aadhaarPdf);
     if (r.activeTenant?.aadhaarFront?.id) metas.push(r.activeTenant.aadhaarFront);
     if (r.activeTenant?.aadhaarBack?.id) metas.push(r.activeTenant.aadhaarBack);
     for (const h of r.tenantHistory || []) {
+      if (h.aadhaarPdf?.id) metas.push(h.aadhaarPdf);
       if (h.aadhaarFront?.id) metas.push(h.aadhaarFront);
       if (h.aadhaarBack?.id) metas.push(h.aadhaarBack);
     }
@@ -2890,6 +2918,10 @@ async function syncWithCloud({ manual = false } = {}) {
     if (manual) showToast('Sign in with your Gmail cloud account first.');
     return;
   }
+  const cloudEmail = String(getCloudSession()?.user?.email || '').trim().toLowerCase();
+  if (!store.activeAccount || (cloudEmail && store.activeAccount !== cloudEmail)) {
+    return;
+  }
   if (!navigator.onLine) {
     if (manual) showToast('You are offline. Changes will auto-sync when online.');
     return;
@@ -2905,13 +2937,16 @@ async function syncWithCloud({ manual = false } = {}) {
   }
   try {
     await pushDiaryToCloud(store.state);
-    // Upload all local Aadhaar files safely to private Supabase Storage
-    const docs = await getAllDocs().catch(() => []);
-    for (const doc of docs) {
-      await uploadDocToCloud(doc).catch(() => {});
+    await syncRentersTableToCloud(store.state);
+    // Upload ONLY Aadhaar files referenced by this account (never another account's local docs)
+    const metas = collectReferencedDocMetas(store.state);
+    for (const m of metas) {
+      const doc = await getDoc(m.id).catch(() => null);
+      if (doc) await uploadDocToCloud(doc).catch(() => {});
     }
+    setCloudMeta({ lastError: '' });
     refreshCloudSyncBox();
-    if (manual) showToast('Synced all data & Aadhaar files to cloud!');
+    if (manual) showToast('Synced all renter info & cloud backup!');
   } catch (err) {
     const msg = err?.message || 'Sync failed';
     setCloudMeta({ lastError: msg });
@@ -2929,20 +2964,29 @@ async function syncWithCloud({ manual = false } = {}) {
 
 async function syncOnSignIn() {
   if (!isCloudSignedIn() || !navigator.onLine) return;
+  const cloudEmail = String(getCloudSession()?.user?.email || '').trim().toLowerCase();
+  if (cloudEmail && store.activeAccount !== cloudEmail) {
+    store.switchAccount(cloudEmail);
+  }
   try {
     const cloud = await pullDiaryFromCloud();
     const localStats = store.getStorageStats();
     if (cloud?.data && localStats.rooms === 0 && localStats.bills === 0) {
-      // Fresh phone: automatically pull everything from cloud!
+      // Fresh device or freshly switched account: pull ONLY this user's cloud data
       await pullFromCloudAndApply(true);
+      await syncRentersTableToCloud(store.state).catch(() => {});
     } else if (!cloud?.data && (localStats.rooms > 0 || localStats.bills > 0)) {
-      // Existing local phone connecting for the first time: push everything up!
+      // This account already has its own local data and no cloud backup yet
       await syncWithCloud({ manual: false });
-      showToast('Backed up your local diary to Supabase Cloud!');
+      showToast('Backed up your diary & renter info to Supabase Cloud!');
     } else if (cloud?.updatedAt && store.state.updatedAt && cloud.updatedAt > store.state.updatedAt) {
       await pullFromCloudAndApply(false);
-    } else {
+      await syncRentersTableToCloud(store.state).catch(() => {});
+    } else if (cloud?.data || localStats.rooms > 0 || localStats.bills > 0) {
       await syncWithCloud({ manual: false });
+    } else {
+      setCloudMeta({ lastSyncedAt: new Date().toISOString(), lastError: '' });
+      refreshCloudSyncBox();
     }
   } catch (err) {
     setCloudMeta({ lastError: err?.message || '' });
@@ -2960,6 +3004,13 @@ function scheduleCloudSync() {
 
 // ---------- INIT ----------
 function init() {
+  const currentUser = getCurrentUser() || getCloudSession()?.user;
+  if (currentUser?.email) {
+    store.switchAccount(currentUser.email);
+  } else {
+    store.clearActiveSessionState();
+  }
+
   applyTheme(store.getSettings().theme);
   setupDialogFallbacks();
   setupUserInvalidAria();
@@ -2972,7 +3023,6 @@ function init() {
   renderCurrentView();
   registerPwa();
 
-  const currentUser = getCurrentUser() || getCloudSession()?.user;
   if (!currentUser) {
     showAuthScreen();
   } else {

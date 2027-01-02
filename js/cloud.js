@@ -7,6 +7,7 @@ export const SUPABASE_ANON_KEY =
 const CLOUD_SESSION_KEY = 'rentdiary_cloud_session_v1';
 const CLOUD_META_KEY = 'rentdiary_cloud_meta_v1';
 const TABLE_NAME = 'rentdiary_backups';
+const RENTERS_TABLE = 'renters';
 const BUCKET_NAME = 'rentdiary-docs';
 
 export function getCloudSession() {
@@ -19,9 +20,15 @@ export function getCloudSession() {
 }
 
 function saveCloudSession(session) {
+  const prevUserId = getCloudSession()?.user?.id || '';
   if (!session) {
     localStorage.removeItem(CLOUD_SESSION_KEY);
+    setCloudMeta({ lastSyncedAt: null, lastError: '' });
     return;
+  }
+  const nextUserId = session.user?.id || '';
+  if (prevUserId !== nextUserId) {
+    setCloudMeta({ lastSyncedAt: null, lastError: '' });
   }
   const expiresAt =
     session.expires_at || Math.floor(Date.now() / 1000) + Number(session.expires_in || 3600);
@@ -32,7 +39,7 @@ function saveCloudSession(session) {
       refresh_token: session.refresh_token,
       expires_at: expiresAt,
       user: {
-        id: session.user?.id || '',
+        id: nextUserId,
         email: (session.user?.email || '').toLowerCase(),
         user_metadata: session.user?.user_metadata || {},
       },
@@ -214,6 +221,97 @@ export async function pullDiaryFromCloud() {
     data: rows[0].data,
     updatedAt: rows[0].updated_at || rows[0].data?.updatedAt || null,
   };
+}
+
+export function buildRenterRows(stateObj, userId) {
+  const rows = [];
+  const seenIds = new Set();
+  const nowIso = new Date().toISOString();
+
+  for (const room of stateObj?.rooms || []) {
+    const pushRow = (tenant, status, fallbackId) => {
+      if (!tenant || !String(tenant.name || '').trim()) return;
+      const renterId = String(tenant.id || fallbackId).trim();
+      if (!renterId || seenIds.has(renterId)) return;
+      seenIds.add(renterId);
+      rows.push({
+        user_id: userId,
+        renter_id: renterId,
+        room_id: String(room.id || ''),
+        room_number: String(room.number || ''),
+        room_type: String(room.type || ''),
+        status,
+        name: String(tenant.name || '').trim(),
+        father_name: String(tenant.fatherName || '').trim(),
+        father_phone: String(tenant.fatherPhone || '').trim(),
+        phone: String(tenant.phone || '').trim(),
+        address: String(tenant.address || '').trim(),
+        move_in_date: String(tenant.moveInDate || ''),
+        move_out_date: status === 'moved_out' ? String(tenant.moveOutDate || '') : '',
+        deposit: Number(tenant.deposit || 0),
+        occupants: Math.max(1, parseInt(tenant.occupants, 10) || 1),
+        id_proof_note: String(tenant.idProofNote || '').trim(),
+        emergency_contact: String(tenant.emergencyContact || '').trim(),
+        updated_at: nowIso,
+      });
+    };
+
+    if (room.activeTenant) {
+      pushRow(room.activeTenant, 'active', `${room.id || 'room'}_active`);
+    }
+    for (let i = 0; i < (room.tenantHistory || []).length; i += 1) {
+      pushRow(room.tenantHistory[i], 'moved_out', `${room.id || 'room'}_hist_${i}`);
+    }
+  }
+
+  return rows;
+}
+
+export async function syncRentersTableToCloud(stateObj) {
+  const session = await ensureFreshToken();
+  const rows = buildRenterRows(stateObj, session.user.id);
+
+  if (rows.length > 0) {
+    const upsertResp = await fetch(
+      `${SUPABASE_URL}/rest/v1/${RENTERS_TABLE}?on_conflict=user_id,renter_id`,
+      {
+        method: 'POST',
+        headers: {
+          ...baseHeaders(session.access_token),
+          Prefer: 'resolution=merge-duplicates,return=minimal',
+        },
+        body: JSON.stringify(rows),
+      }
+    );
+    if (!upsertResp.ok) {
+      const msg = await parseErrorMessage(upsertResp);
+      if (msg.includes(RENTERS_TABLE) || upsertResp.status === 404) {
+        throw new Error('Renters table not created yet. Run supabase/schema.sql in Supabase SQL Editor.');
+      }
+      throw new Error(msg);
+    }
+  }
+
+  // Remove any renters deleted locally for this user only
+  let deleteUrl = `${SUPABASE_URL}/rest/v1/${RENTERS_TABLE}?user_id=eq.${encodeURIComponent(session.user.id)}`;
+  if (rows.length > 0) {
+    const quotedIds = rows
+      .map((r) => `"${r.renter_id.replace(/"/g, '\\"')}"`)
+      .join(',');
+    deleteUrl += `&renter_id=not.in.(${encodeURIComponent(quotedIds)})`;
+  }
+  const delResp = await fetch(deleteUrl, {
+    method: 'DELETE',
+    headers: {
+      ...baseHeaders(session.access_token),
+      Prefer: 'return=minimal',
+    },
+  });
+  if (!delResp.ok && delResp.status !== 404) {
+    throw new Error(await parseErrorMessage(delResp));
+  }
+
+  return rows.length;
 }
 
 function dataUrlToBlob(dataUrl, fallbackMime = 'application/octet-stream') {

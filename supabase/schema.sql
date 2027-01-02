@@ -56,3 +56,51 @@ drop policy if exists "Users delete own Aadhaar files" on storage.objects;
 create policy "Users delete own Aadhaar files"
   on storage.objects for delete
   using (bucket_id = 'rentdiary-docs' and (storage.foldername(name))[1] = auth.uid()::text);
+
+-- 3. Dedicated per-user Renters table (all renter info saved separately for each user)
+create table if not exists public.renters (
+  user_id uuid not null references auth.users (id) on delete cascade,
+  renter_id text not null,
+  room_id text not null default '',
+  room_number text not null default '',
+  room_type text not null default '',
+  status text not null default 'active' check (status in ('active', 'moved_out')),
+  name text not null,
+  father_name text not null default '',
+  father_phone text not null default '',
+  phone text not null default '',
+  address text not null default '',
+  move_in_date text not null default '',
+  move_out_date text not null default '',
+  deposit numeric not null default 0,
+  occupants integer not null default 1,
+  id_proof_note text not null default '',
+  emergency_contact text not null default '',
+  updated_at timestamptz not null default now(),
+  primary key (user_id, renter_id)
+);
+
+create index if not exists idx_renters_user_status on public.renters (user_id, status);
+
+alter table public.renters enable row level security;
+
+drop policy if exists "Users read own renters" on public.renters;
+create policy "Users read own renters"
+  on public.renters for select
+  using (auth.uid() = user_id);
+
+drop policy if exists "Users insert own renters" on public.renters;
+create policy "Users insert own renters"
+  on public.renters for insert
+  with check (auth.uid() = user_id);
+
+drop policy if exists "Users update own renters" on public.renters;
+create policy "Users update own renters"
+  on public.renters for update
+  using (auth.uid() = user_id)
+  with check (auth.uid() = user_id);
+
+drop policy if exists "Users delete own renters" on public.renters;
+create policy "Users delete own renters"
+  on public.renters for delete
+  using (auth.uid() = user_id);
