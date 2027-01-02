@@ -23,7 +23,7 @@ class MonthlyReportMail extends Mailable
     public function envelope(): Envelope
     {
         return new Envelope(
-            subject: "{$this->owner->property_name} — Monthly Rent Report ({$this->report['month_label']})",
+            subject: "Monthly Report - {$this->report['month_label']}",
         );
     }
 

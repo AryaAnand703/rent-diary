@@ -46,7 +46,7 @@ import {
   logoutAccount,
 } from './auth.js';
 
-const APP_VERSION = '1.3.0';
+const APP_VERSION = '1.3.1';
 const UPDATE_REPO = 'AryaAnand703/rent-diary';
 
 const state = {
@@ -2617,9 +2617,9 @@ function bindAuthEvents() {
 
 // ---------- AUTOMATED MONTHLY EMAIL REPORT SYSTEM ----------
 function getReportRecipientEmail() {
-  const s = store.getSettings();
   const user = getCurrentUser();
-  return (s.ownerEmail || user?.email || '').trim();
+  const s = store.getSettings();
+  return (user?.email || s.ownerEmail || '').trim();
 }
 
 function refreshEmailReportStatusBox() {
@@ -2634,45 +2634,18 @@ function refreshEmailReportStatusBox() {
   `;
 }
 
-function buildReportEmailText(report, settings) {
-  const c = settings.currency || '₹';
-  const property = settings.propertyName || 'My Rent Diary';
+function buildReportEmailText(report) {
   const monthLabel = formatMonthLabel(report.month);
-  const pct = report.totalExpected > 0 ? Math.round((report.totalCollected / report.totalExpected) * 100) : 0;
-  const lines = [
-    `${property} — Monthly Rent Report (${monthLabel})`,
-    `========================================`,
-    `Total Expected: ${formatMoney(report.totalExpected, c)}`,
-    `Total Collected: ${formatMoney(report.totalCollected, c)} (${pct}%)`,
-    `Pending Balance: ${formatMoney(report.totalPending, c)}`,
-    `Rooms: ${report.counts.occupied} Occupied / ${report.counts.vacant} Vacant`,
-    `Bills: ${report.counts.paid} Paid, ${report.counts.partial} Partial, ${report.counts.pending} Pending`,
-    `----------------------------------------`,
-  ];
-  for (const r of report.rows) {
-    if (r.bill) {
-      lines.push(
-        `Room ${r.roomNumber} (${r.tenantName}) — Total: ${formatMoney(r.total, c)}, Paid: ${formatMoney(r.paidAmount, c)}, Due: ${formatMoney(r.balance, c)} [${r.status.toUpperCase()}]`
-      );
-    } else if (r.isOccupied) {
-      lines.push(`Room ${r.roomNumber} (${r.tenantName}) — Not billed yet`);
-    } else {
-      lines.push(`Room ${r.roomNumber} — Vacant`);
-    }
-  }
-  lines.push(`----------------------------------------`);
-  lines.push(`Generated offline with RentDiary.`);
-  return lines.join('\n');
+  return `Today is your monthly financial report of ${monthLabel} and the PDF is attached.`;
 }
 
 function sendMonthlyReportEmail(monthKey) {
   const settings = store.getSettings();
   const report = store.getMonthlyReport(monthKey);
   const toEmail = getReportRecipientEmail();
-  const property = settings.propertyName || 'My Rent Diary';
   const monthLabel = formatMonthLabel(monthKey);
-  const subject = `${property} — Monthly Rent Report (${monthLabel})`;
-  const body = buildReportEmailText(report, settings);
+  const subject = `Monthly Report - ${monthLabel}`;
+  const body = buildReportEmailText(report);
 
   // Mark as prepared/emailed so the monthly auto-banner doesn't keep repeating
   store.updateSettings({ lastEmailedReportMonth: monthKey });
