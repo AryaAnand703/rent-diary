@@ -521,6 +521,64 @@ public class MainActivity extends Activity {
             }
         }
 
+        @JavascriptInterface
+        public boolean emailReportPdf(String jsonPayload, String toEmail, String subject, String body) {
+            try {
+                String safeName = safePdfName(jsonPayload);
+                byte[] bytes = buildPdfBytesFromJson(jsonPayload);
+
+                File dir = PdfFileProvider.getSharedDir(MainActivity.this);
+                File outFile = new File(dir, safeName);
+                try (FileOutputStream fos = new FileOutputStream(outFile)) {
+                    fos.write(bytes);
+                }
+
+                Uri contentUri = PdfFileProvider.buildUri(safeName);
+                String gmailPkg = isPackageInstalled("com.google.android.gm") ? "com.google.android.gm" : null;
+
+                runOnUiThread(() -> {
+                    Intent intent = new Intent(Intent.ACTION_SEND);
+                    intent.setType("application/pdf");
+                    if (toEmail != null && !toEmail.trim().isEmpty()) {
+                        intent.putExtra(Intent.EXTRA_EMAIL, new String[]{toEmail.trim()});
+                    }
+                    if (subject != null && !subject.isEmpty()) {
+                        intent.putExtra(Intent.EXTRA_SUBJECT, subject);
+                    }
+                    if (body != null && !body.isEmpty()) {
+                        intent.putExtra(Intent.EXTRA_TEXT, body);
+                    }
+                    intent.putExtra(Intent.EXTRA_STREAM, contentUri);
+                    intent.setClipData(ClipData.newRawUri(safeName, contentUri));
+                    intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_ACTIVITY_NEW_TASK);
+
+                    if (gmailPkg != null) {
+                        intent.setPackage(gmailPkg);
+                        grantUriPermission(gmailPkg, contentUri, Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                        try {
+                            startActivity(intent);
+                            return;
+                        } catch (Exception ignored) {
+                            intent.setPackage(null);
+                        }
+                    }
+
+                    try {
+                        Intent chooser = Intent.createChooser(intent, "Send Monthly Report PDF via Email");
+                        chooser.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_ACTIVITY_NEW_TASK);
+                        startActivity(chooser);
+                    } catch (Exception ex) {
+                        Toast.makeText(MainActivity.this, "No email app found on this phone.", Toast.LENGTH_SHORT).show();
+                    }
+                });
+                return true;
+            } catch (Exception e) {
+                final String err = "Could not prepare report email: " + e.getMessage();
+                runOnUiThread(() -> Toast.makeText(MainActivity.this, err, Toast.LENGTH_LONG).show());
+                return false;
+            }
+        }
+
         private void emitJs(String script) {
             runOnUiThread(() -> {
                 if (webView != null) {

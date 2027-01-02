@@ -34,6 +34,8 @@ export function createDefaultSettings() {
     theme: 'light', // 'light' | 'dark' | 'system'
     themeExplicit: false,
     autoCheckUpdates: true,
+    autoEmailReport: true,
+    lastEmailedReportMonth: '',
   };
 }
 

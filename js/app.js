@@ -37,6 +37,14 @@ import {
   clearAllDocs,
   formatBytes,
 } from './docs.js';
+import {
+  getCurrentUser,
+  hasAnyAccount,
+  registerAccount,
+  loginAccount,
+  resetPasswordWithPin,
+  logoutAccount,
+} from './auth.js';
 
 const APP_VERSION = '1.3.0';
 const UPDATE_REPO = 'AryaAnand703/rent-diary';
@@ -959,6 +967,7 @@ function renderSettings() {
   const cc = s.countryCode || '91';
   const ownerDisplay = s.ownerName || 'Add Owner Name';
   const ownerPhone = (s.ownerPhone || '').trim();
+  const currentUser = getCurrentUser();
   const ownerWaHref = ownerPhone ? buildWhatsAppUrl(ownerPhone, `Hello from ${s.propertyName || 'RentDiary'}`, cc) : '';
 
   // 1. Owner & Property Profile card
@@ -968,6 +977,7 @@ function renderSettings() {
       <div style="min-inline-size:0; flex:1;">
         <div style="font-size:1.08rem; font-weight:800;">${escapeHtml(s.propertyName || 'My Rent Diary')}</div>
         <div class="hint">${escapeHtml(ownerDisplay)}${ownerPhone ? ` &bull; ${escapeHtml(ownerPhone)}` : ''}</div>
+        ${currentUser ? `<div style="margin-top:0.25rem;"><span class="badge badge-paid">Signed in: ${escapeHtml(currentUser.email)}</span></div>` : ''}
         ${
           ownerPhone
             ? `<div style="display:flex; gap:0.4rem; flex-wrap:wrap; margin-top:0.35rem;">
@@ -1052,6 +1062,8 @@ function renderSettings() {
     </div>
   `;
 
+  $('#set-auto-email').checked = s.autoEmailReport !== false;
+  refreshEmailReportStatusBox();
   $('#set-auto-update').checked = s.autoCheckUpdates !== false;
   refreshUpdateStatusBox();
 }
@@ -1758,6 +1770,7 @@ function bindEvents() {
 
   // Report actions
   $('#btn-report-wa').addEventListener('click', () => openWhatsAppForReport(state.month));
+  $('#btn-report-email').addEventListener('click', () => sendMonthlyReportEmail(state.month));
   $('#btn-report-csv').addEventListener('click', () => {
     const csv = store.buildMonthlyCsv(state.month);
     triggerDownload(`rentdiary-report-${state.month}.csv`, csv, 'text/csv;charset=utf-8');
@@ -2075,6 +2088,18 @@ function bindEvents() {
 
   // Owner profile dialog & quick renters button
   $('#btn-edit-owner').addEventListener('click', () => openOwnerDialog());
+  $('#btn-logout').addEventListener('click', async () => {
+    const ok = await confirmAction({
+      title: 'Log out of RentDiary?',
+      message: 'Your saved rooms, renters, bills, and Aadhaar files will remain safely on this device.',
+      okLabel: 'Log Out',
+      danger: false,
+    });
+    if (!ok) return;
+    logoutAccount();
+    showAuthScreen('login');
+    showToast('Logged out successfully.');
+  });
   $('#btn-settings-open-renters').addEventListener('click', () => switchView('renters'));
   $('#form-owner').addEventListener('submit', (e) => {
     e.preventDefault();
@@ -2183,6 +2208,24 @@ function bindEvents() {
   window.addEventListener('appinstalled', () => {
     $('#install-banner').hidden = true;
     showToast('RentDiary added to your home screen!');
+  });
+
+  // Monthly email report events
+  $('#set-auto-email').addEventListener('change', (e) => {
+    store.updateSettings({ autoEmailReport: e.target.checked });
+    showToast(e.target.checked ? 'Monthly email reminder enabled.' : 'Monthly email reminder paused.');
+  });
+  $('#btn-send-prev-month-email').addEventListener('click', () => {
+    const prev = shiftMonthKey(getCurrentMonthKey(), -1);
+    sendMonthlyReportEmail(prev);
+  });
+  $('#btn-email-banner-send').addEventListener('click', () => {
+    const prev = shiftMonthKey(getCurrentMonthKey(), -1);
+    sendMonthlyReportEmail(prev);
+  });
+  $('#btn-email-banner-later').addEventListener('click', () => {
+    sessionStorage.setItem('hideEmailBanner', '1');
+    $('#monthly-email-banner').hidden = true;
   });
 
   // Auto-update UI events
@@ -2429,16 +2472,268 @@ window.__rentDiaryBack = () => {
   return 'exit';
 };
 
+// ---------- AUTHENTICATION PANEL (GMAIL LOGIN / REGISTER) ----------
+function setAuthError(msg = '') {
+  const el = $('#auth-error');
+  if (!el) return;
+  if (!msg) {
+    el.hidden = true;
+    el.textContent = '';
+  } else {
+    el.textContent = msg;
+    el.hidden = false;
+  }
+}
+
+function setAuthTab(mode) {
+  setAuthError('');
+  const isLogin = mode === 'login';
+  const isRegister = mode === 'register';
+  const isForgot = mode === 'forgot';
+
+  $('#auth-tabs').hidden = isForgot;
+  $('#auth-tabs')
+    .querySelectorAll('button')
+    .forEach((b) => b.setAttribute('aria-pressed', b.dataset.authTab === mode ? 'true' : 'false'));
+  $('#form-login').hidden = !isLogin;
+  $('#form-register').hidden = !isRegister;
+  $('#form-forgot').hidden = !isForgot;
+}
+
+function showAuthScreen(defaultTab = null) {
+  const tab = defaultTab || (hasAnyAccount() ? 'login' : 'register');
+  setAuthTab(tab);
+  $('#auth-screen').hidden = false;
+}
+
+function hideAuthScreen() {
+  setAuthError('');
+  $('#auth-screen').hidden = true;
+}
+
+function syncOwnerFromAuthUser(user) {
+  if (!user) return;
+  const s = store.getSettings();
+  const patch = {};
+  if (!s.ownerName && user.name) patch.ownerName = user.name;
+  if (!s.ownerEmail && user.email) patch.ownerEmail = user.email;
+  if ((!s.propertyName || s.propertyName === 'My Rent Diary') && user.propertyName) {
+    patch.propertyName = user.propertyName;
+  }
+  if (Object.keys(patch).length > 0) store.updateSettings(patch);
+}
+
+function bindAuthEvents() {
+  $('#auth-tabs').addEventListener('click', (e) => {
+    const btn = e.target.closest('[data-auth-tab]');
+    if (!btn) return;
+    setAuthTab(btn.dataset.authTab);
+  });
+
+  $('#btn-show-forgot').addEventListener('click', () => setAuthTab('forgot'));
+  $('#btn-back-to-login').addEventListener('click', () => setAuthTab('login'));
+
+  document.querySelectorAll('[data-toggle-pw]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const input = document.getElementById(btn.dataset.togglePw);
+      if (!input) return;
+      const show = input.type === 'password';
+      input.type = show ? 'text' : 'password';
+      btn.textContent = show ? 'Hide' : 'Show';
+    });
+  });
+
+  $('#form-login').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    setAuthError('');
+    try {
+      const user = await loginAccount({
+        email: $('#login-email').value,
+        password: $('#login-password').value,
+        remember: $('#login-remember').checked,
+      });
+      syncOwnerFromAuthUser(user);
+      hideAuthScreen();
+      renderCurrentView();
+      checkMonthlyReportAutoEmail();
+      showToast(`Welcome back, ${user.name}!`);
+      if (store.getSettings().autoCheckUpdates !== false) {
+        setTimeout(() => checkForAppUpdates(false), 1200);
+      }
+    } catch (err) {
+      setAuthError(err.message || 'Could not log in.');
+    }
+  });
+
+  $('#form-register').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    setAuthError('');
+    const pw = $('#reg-password').value;
+    const confirm = $('#reg-confirm').value;
+    if (pw !== confirm) {
+      setAuthError('Passwords do not match.');
+      return;
+    }
+    try {
+      const user = await registerAccount({
+        name: $('#reg-name').value,
+        propertyName: $('#reg-property').value,
+        email: $('#reg-email').value,
+        password: pw,
+        recoveryPin: $('#reg-pin').value,
+        remember: true,
+      });
+      syncOwnerFromAuthUser(user);
+      hideAuthScreen();
+      renderCurrentView();
+      checkMonthlyReportAutoEmail();
+      showToast(`Account created for ${user.email}!`);
+      if (store.getSettings().autoCheckUpdates !== false) {
+        setTimeout(() => checkForAppUpdates(false), 1200);
+      }
+    } catch (err) {
+      setAuthError(err.message || 'Could not create account.');
+    }
+  });
+
+  $('#form-forgot').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    setAuthError('');
+    try {
+      const user = await resetPasswordWithPin({
+        email: $('#forgot-email').value,
+        recoveryPin: $('#forgot-pin').value,
+        newPassword: $('#forgot-new-pw').value,
+      });
+      syncOwnerFromAuthUser(user);
+      hideAuthScreen();
+      renderCurrentView();
+      showToast(`Password reset! Signed in as ${user.email}.`);
+    } catch (err) {
+      setAuthError(err.message || 'Could not reset password.');
+    }
+  });
+}
+
+// ---------- AUTOMATED MONTHLY EMAIL REPORT SYSTEM ----------
+function getReportRecipientEmail() {
+  const s = store.getSettings();
+  const user = getCurrentUser();
+  return (s.ownerEmail || user?.email || '').trim();
+}
+
+function refreshEmailReportStatusBox() {
+  const box = $('#email-report-status-box');
+  if (!box) return;
+  const s = store.getSettings();
+  const recipient = getReportRecipientEmail();
+  const last = s.lastEmailedReportMonth ? formatMonthLabel(s.lastEmailedReportMonth) : 'Not sent yet';
+  box.innerHTML = `
+    Recipient Gmail: <strong>${escapeHtml(recipient || 'Add Gmail in Owner Profile')}</strong><br>
+    Last emailed report: <strong>${escapeHtml(last)}</strong>
+  `;
+}
+
+function buildReportEmailText(report, settings) {
+  const c = settings.currency || '₹';
+  const property = settings.propertyName || 'My Rent Diary';
+  const monthLabel = formatMonthLabel(report.month);
+  const pct = report.totalExpected > 0 ? Math.round((report.totalCollected / report.totalExpected) * 100) : 0;
+  const lines = [
+    `${property} — Monthly Rent Report (${monthLabel})`,
+    `========================================`,
+    `Total Expected: ${formatMoney(report.totalExpected, c)}`,
+    `Total Collected: ${formatMoney(report.totalCollected, c)} (${pct}%)`,
+    `Pending Balance: ${formatMoney(report.totalPending, c)}`,
+    `Rooms: ${report.counts.occupied} Occupied / ${report.counts.vacant} Vacant`,
+    `Bills: ${report.counts.paid} Paid, ${report.counts.partial} Partial, ${report.counts.pending} Pending`,
+    `----------------------------------------`,
+  ];
+  for (const r of report.rows) {
+    if (r.bill) {
+      lines.push(
+        `Room ${r.roomNumber} (${r.tenantName}) — Total: ${formatMoney(r.total, c)}, Paid: ${formatMoney(r.paidAmount, c)}, Due: ${formatMoney(r.balance, c)} [${r.status.toUpperCase()}]`
+      );
+    } else if (r.isOccupied) {
+      lines.push(`Room ${r.roomNumber} (${r.tenantName}) — Not billed yet`);
+    } else {
+      lines.push(`Room ${r.roomNumber} — Vacant`);
+    }
+  }
+  lines.push(`----------------------------------------`);
+  lines.push(`Generated offline with RentDiary.`);
+  return lines.join('\n');
+}
+
+function sendMonthlyReportEmail(monthKey) {
+  const settings = store.getSettings();
+  const report = store.getMonthlyReport(monthKey);
+  const toEmail = getReportRecipientEmail();
+  const property = settings.propertyName || 'My Rent Diary';
+  const monthLabel = formatMonthLabel(monthKey);
+  const subject = `${property} — Monthly Rent Report (${monthLabel})`;
+  const body = buildReportEmailText(report, settings);
+
+  // Mark as prepared/emailed so the monthly auto-banner doesn't keep repeating
+  store.updateSettings({ lastEmailedReportMonth: monthKey });
+  $('#monthly-email-banner').hidden = true;
+  refreshEmailReportStatusBox();
+
+  // 1. Native Android APK: generates real vector PDF and opens Gmail with PDF attached!
+  if (window.AndroidBridge?.emailReportPdf) {
+    const payload = buildMonthlyReportPdfPayload(report, settings);
+    window.AndroidBridge.emailReportPdf(JSON.stringify(payload), toEmail, subject, body);
+    return;
+  }
+
+  // 2. Browser / PWA: downloads PDF and opens pre-filled email draft
+  const { filename, blob } = generateMonthlyReportPdfBlob(report, settings);
+  downloadBlob(blob, filename);
+  const mailto = `mailto:${encodeURIComponent(toEmail)}?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(body)}`;
+  showToast(`Saved ${filename} & opening email draft — attach the PDF and tap Send!`);
+  window.location.href = mailto;
+}
+
+function checkMonthlyReportAutoEmail() {
+  const s = store.getSettings();
+  if (s.autoEmailReport === false) return;
+  if (sessionStorage.getItem('hideEmailBanner') === '1') return;
+
+  const prevMonth = shiftMonthKey(getCurrentMonthKey(), -1);
+  if (s.lastEmailedReportMonth === prevMonth) return;
+
+  // Only prompt when there is data in last month's bills
+  const prevBills = store.getBillsForMonth(prevMonth);
+  if (prevBills.length === 0) return;
+
+  const recipient = getReportRecipientEmail();
+  const label = formatMonthLabel(prevMonth);
+  $('#email-banner-title').textContent = `${label} Report Ready to Email`;
+  $('#email-banner-sub').textContent = recipient
+    ? `Send PDF report directly to ${recipient}.`
+    : 'Tap Email PDF to send last month’s report.';
+  $('#monthly-email-banner').hidden = false;
+}
+
 // ---------- INIT ----------
 function init() {
   applyTheme(store.getSettings().theme);
   setupDialogFallbacks();
   setupUserInvalidAria();
   bindEvents();
+  bindAuthEvents();
   renderCurrentView();
   registerPwa();
-  if (store.getSettings().autoCheckUpdates !== false) {
-    setTimeout(() => checkForAppUpdates(false), 1500);
+
+  const currentUser = getCurrentUser();
+  if (!currentUser) {
+    showAuthScreen();
+  } else {
+    hideAuthScreen();
+    checkMonthlyReportAutoEmail();
+    if (store.getSettings().autoCheckUpdates !== false) {
+      setTimeout(() => checkForAppUpdates(false), 1500);
+    }
   }
 }
 

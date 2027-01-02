@@ -1871,6 +1871,140 @@ dialog::backdrop {
 .rep-status-unbilled { background: #e0f2ef; color: #0f766e; }
 .rep-status-vacant { background: #edf2f0; color: #5b706b; }
 
+/* Login / Registration Panel */
+.auth-screen {
+  position: fixed;
+  inset: 0;
+  z-index: 100;
+  background: linear-gradient(160deg, #e8f4f1 0%, #f6f8f7 52%, #edf3f1 100%);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: max(1rem, env(safe-area-inset-top, 0px)) max(1rem, env(safe-area-inset-right, 0px)) max(1rem, env(safe-area-inset-bottom, 0px)) max(1rem, env(safe-area-inset-left, 0px));
+  overflow-y: auto;
+}
+
+.auth-card {
+  width: min(100%, 420px);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 20px;
+  padding: 1.4rem 1.25rem;
+  box-shadow: 0 14px 40px rgba(15, 118, 110, 0.12);
+  display: flex;
+  flex-direction: column;
+  gap: 1rem;
+  margin: auto;
+}
+
+.auth-brand {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+}
+
+.auth-brand img {
+  width: 48px;
+  height: 48px;
+  border-radius: 14px;
+  flex-shrink: 0;
+}
+
+.auth-brand h1 {
+  font-size: 1.32rem;
+  font-weight: 800;
+  color: var(--brand-strong);
+  margin: 0;
+}
+
+.auth-brand p {
+  font-size: 0.8rem;
+  color: var(--muted);
+  margin: 0.1rem 0 0;
+}
+
+.auth-tabs {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  background: var(--surface-alt);
+  border-radius: var(--radius-sm);
+  padding: 3px;
+  gap: 3px;
+}
+
+.auth-tabs button {
+  border: 0;
+  background: transparent;
+  border-radius: 8px;
+  font-size: 0.88rem;
+  font-weight: 700;
+  color: var(--muted);
+  min-block-size: 40px;
+}
+
+.auth-tabs button[aria-pressed="true"] {
+  background: var(--surface);
+  color: var(--brand-strong);
+  box-shadow: var(--shadow-sm);
+}
+
+.auth-error {
+  background: var(--danger-soft);
+  color: var(--danger);
+  border: 1px solid rgba(185, 28, 28, 0.25);
+  border-radius: var(--radius-sm);
+  padding: 0.55rem 0.75rem;
+  font-size: 0.82rem;
+  font-weight: 600;
+}
+
+.password-wrap {
+  position: relative;
+  display: flex;
+  align-items: center;
+}
+
+.password-wrap input {
+  padding-right: 3.6rem;
+}
+
+.pw-toggle {
+  position: absolute;
+  right: 0.3rem;
+  border: 0;
+  background: transparent;
+  color: var(--brand-strong);
+  font-size: 0.76rem;
+  font-weight: 700;
+  padding: 0.35rem 0.55rem;
+  min-block-size: 36px;
+  min-inline-size: 44px;
+  border-radius: 6px;
+}
+
+.auth-link-btn {
+  border: 0;
+  background: transparent;
+  color: var(--brand-strong);
+  font-size: 0.82rem;
+  font-weight: 600;
+  padding: 0.2rem 0;
+  min-block-size: 32px;
+  text-decoration: underline;
+  align-self: flex-end;
+}
+
+.auth-privacy {
+  font-size: 0.75rem;
+  color: var(--muted);
+  text-align: center;
+  line-height: 1.4;
+}
+
+.auth-logged-in {
+  overflow: hidden;
+}
+
 .dialog-wide {
   width: min(100% - 1rem, 680px);
 }
